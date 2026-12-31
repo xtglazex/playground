@@ -29,10 +29,10 @@ blood build --release
 ```
 
 ```bash
-./simlab --stl models/research-plane.stl --nose neg-y --mass 10584 --capture 1.68 --out reports/research-plane.html
+./simlab --stl models/research-plane.stl --nose neg-y --mass 13084 --capture 1.68 --out reports/research-plane.html
 ```
 
-The plane takes about a minute on four cores. `./simlab --help` lists every option.
+The mass is the plane with its fuel aboard: 10,584 kg of structure and 2,500 kg of fuel. The plane takes about a minute on four cores. `./simlab --help` lists every option.
 
 ### Your own model
 
