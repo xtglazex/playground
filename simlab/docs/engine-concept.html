@@ -115,7 +115,7 @@ ol, ul { margin: 0; padding-left: 22px; max-width: 68ch; display: flex; flex-dir
 <header>
   <div class="kicker">Concept sheet &middot; not a build design</div>
   <h1>Mach 6 engine concept</h1>
-  <p class="lede">A fuel-cooled scramjet under the belly holds Mach 6. A rocket booster that drops away gets the plane fast enough for the scramjet to light. No engine on sale does this job, so this is a concept sized for the 20 m research plane.</p>
+  <p class="lede">A fuel-cooled scramjet under the belly holds Mach 6. A rocket booster takes the plane all the way to that speed, then drops away. No engine on sale does this job, so this is a concept sized for the 20 m research plane.</p>
   <p class="muted">Every number here is a rough estimate from textbook formulas and the plane's test-bench results. Nothing has been simulated in detail or tested.</p>
 </header>
 
@@ -245,22 +245,18 @@ ol, ul { margin: 0; padding-left: 22px; max-width: 68ch; display: flex; flex-dir
 
 <section>
   <h2>Getting up to speed</h2>
-  <p>A scramjet makes no thrust standing still, and none worth having below about Mach 4. Something else has to carry the plane there. The proven way is to drop it from a carrier aircraft with a solid rocket booster attached.</p>
+  <p>A scramjet makes no thrust standing still, and none worth having below about Mach 4. Something else has to carry the plane there. The proven way is to drop it from a carrier aircraft with a solid rocket booster attached. Here the booster is big enough to go straight to Mach 6, so all the plane's fuel is left for the cruise.</p>
   <figure class="sheet">
     <div class="draw">
-    <svg viewBox="0 0 1000 150" role="img" aria-label="Which engine covers which speeds. The carrier aircraft covers Mach 0 to 0.8, the rocket booster Mach 0.8 to 4.5, and the scramjet Mach 4.5 to 6, starting as a ramjet.">
+    <svg viewBox="0 0 1000 150" role="img" aria-label="Which engine covers which speeds. The carrier aircraft covers Mach 0 to 0.8, the rocket booster Mach 0.8 to 6, and the scramjet lights at Mach 6 and holds it.">
       <rect class="bar-plain" x="60" y="44" width="117" height="30"/>
-      <rect class="bar-plain" x="177" y="44" width="543" height="30"/>
-      <rect class="bar-ram" x="720" y="44" width="88" height="30"/>
-      <rect class="bar-scram" x="808" y="44" width="132" height="30"/>
+      <rect class="bar-plain" x="177" y="44" width="763" height="30"/>
+      <rect class="bar-scram" x="934" y="36" width="12" height="46" rx="2"/>
       <text class="head" x="60" y="34">Carrier aircraft</text>
-      <text class="head" x="448" y="34" text-anchor="middle">Rocket booster, then it drops away</text>
-      <text class="head" x="940" y="34" text-anchor="end">Scramjet</text>
-      <text x="448" y="64" text-anchor="middle">about a minute of burn</text>
-      <text class="dim" x="764" y="94" text-anchor="middle">starts as</text>
-      <text class="dim" x="764" y="109" text-anchor="middle">a ramjet</text>
-      <text class="dim" x="874" y="94" text-anchor="middle">burns</text>
-      <text class="dim" x="874" y="109" text-anchor="middle">supersonic</text>
+      <text class="head" x="558" y="34" text-anchor="middle">Rocket booster, then it drops away</text>
+      <text class="head" x="926" y="34" text-anchor="end">Scramjet</text>
+      <text x="558" y="64" text-anchor="middle">about 75 seconds of burn</text>
+      <text class="dim" x="926" y="96" text-anchor="end">lights here and holds this speed</text>
       <line class="tick" x1="60" y1="118" x2="940" y2="118"/>
       <g class="tick"><path d="M60,118 v6 M207,118 v6 M353,118 v6 M500,118 v6 M647,118 v6 M793,118 v6 M940,118 v6"/></g>
       <g class="num">
@@ -268,7 +264,7 @@ ol, ul { margin: 0; padding-left: 22px; max-width: 68ch; display: flex; flex-dir
       </g>
     </svg>
     </div>
-    <figcaption>What pushes the plane at each speed. The same duct works as a ramjet at first, with the burning mostly below the speed of sound, and shifts to fully supersonic burning by about Mach 5.</figcaption>
+    <figcaption>What pushes the plane at each speed. The booster does all the speeding up, so the scramjet only ever runs at one speed and its duct can be a fixed shape.</figcaption>
   </figure>
 
   <div class="two">
@@ -276,20 +272,19 @@ ol, ul { margin: 0; padding-left: 22px; max-width: 68ch; display: flex; flex-dir
       <h3>The flight, step by step</h3>
       <ol>
         <li><strong>Drop.</strong> The carrier releases plane and booster at about Mach 0.8 and 12 km.</li>
-        <li><strong>Boost.</strong> The rocket burns for about a minute and reaches Mach 4.5 near 24 km. The intake stays covered.</li>
-        <li><strong>Separate.</strong> The booster falls away and the intake cover opens.</li>
+        <li><strong>Boost.</strong> The rocket burns for about 75 seconds and reaches Mach 6 near 27 km. The push builds to about 5 times the plane's weight just before burnout. The intake stays covered.</li>
+        <li><strong>Separate.</strong> The spent booster falls away and the intake cover opens.</li>
         <li><strong>Light.</strong> A fuel that catches easily starts the flame, then the main fuel takes over.</li>
-        <li><strong>Speed up.</strong> At full throttle the plane takes nearly 5 minutes to go from Mach 4.5 to Mach 6 at 27 km, and burns about 1,450 kg of fuel doing it.</li>
-        <li><strong>Cruise.</strong> About two-thirds throttle holds Mach 6. The 1,050 kg of fuel left lasts about 4&#189; minutes.</li>
+        <li><strong>Cruise.</strong> About two-thirds throttle holds Mach 6. The 2,500 kg of fuel lasts about 12 minutes, which covers about 1,350 km.</li>
         <li><strong>Glide.</strong> Fuel off, and the plane glides down. The design has no landing gear yet.</li>
       </ol>
     </div>
     <div>
       <h3>How big a booster</h3>
-      <p>Taking a 10.6 tonne plane from Mach 0.8 to Mach 4.5 needs about 10 to 12 tonnes of solid rocket propellant. The booster would weigh more than the plane.</p>
-      <p>Plane and booster together come to about 23 tonnes. That is the weight of a Pegasus rocket, one of the heaviest things regularly dropped from an aircraft.</p>
-      <p>Speeding up on the scramjet is slow and uses over half the fuel. A booster that goes straight to Mach 6 would leave all 2,500 kg for the cruise, about 12 minutes, but needs 16 to 18 tonnes of propellant and makes the whole stack about 30 tonnes.</p>
-      <p class="small">A rocket motor of the smaller size exists: the first stage of the Pegasus launcher holds 12 to 15 tonnes of propellant, and a modified one boosted the X-43A.</p>
+      <p>Taking a 10.6 tonne plane from Mach 0.8 to Mach 6 needs 16 to 18 tonnes of solid rocket propellant. Loaded, the booster weighs about 19 tonnes, nearly twice the plane. It would be about 1.6 m across and 8 m long, fixed behind the tail.</p>
+      <p>Plane and booster together come to about 30 tonnes and about 30 m long. The heaviest rocket regularly dropped from an aircraft, carried under the wing of a 747, weighed about 26 tonnes and was 21 m long.</p>
+      <p>A smaller booster that stops at Mach 4.5 would weigh about 13 tonnes. The plane would then spend nearly 5 minutes and 1,450 kg of fuel speeding up, and have about 4&#189; minutes at Mach 6.</p>
+      <p class="small">No solid motor of exactly this size is on the shelf, as far as I know. The first stage of the Pegasus launcher, which boosted the X-43A, holds 12 to 15 tonnes of propellant.</p>
     </div>
   </div>
 </section>
