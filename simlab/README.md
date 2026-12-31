@@ -72,6 +72,7 @@ radar test only.
 | `*_tests.blood` | 44 tests; run them with `blood test` |
 | `models/research-plane.stl` | The Mach 6 research plane concept, as drawn |
 | `reports/` | Reports from the three runs above |
+| `docs/engine-concept.html` | Explainer page for a concept Mach 6 engine, with a cutaway diagram |
 
 ## How it works
 

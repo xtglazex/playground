@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mach 6 engine concept</title>
+<meta name="claude:search" content="An explainer for a concept engine that could push a 20 metre research plane to Mach 6: a fuel-cooled scramjet with a drop-away rocket booster. It has a cutaway diagram of the engine with speed, temperature and pressure at each stage, a chart of which engine covers which speeds, the flight sequence, and a table of real hypersonic engines such as those of the X-51A, X-43A and X-15. Also called a dual-mode ramjet or supersonic combustion ramjet concept.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* Layout idea: a drafting sheet. One column of reading text, with the two drawings set wide. */
+:root {
+  color-scheme: light;
+  --paper: #f3f5f7;
+  --panel: #ffffff;
+  --ink: #14202b;
+  --muted: #56646f;
+  --line: #d3dae1;
+  --body-fill: #e2e7ec;
+  --air: #2a79d0;
+  --fire: #e2601a;
+  --fuel: #0b8f72;
+  --display: "Barlow Condensed", "Arial Narrow", "Helvetica Neue", Arial, sans-serif;
+  --text: "IBM Plex Sans", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --paper: #0d1318;
+    --panel: #151d25;
+    --ink: #e7edf3;
+    --muted: #95a3b0;
+    --line: #2a3541;
+    --body-fill: #25313d;
+    --air: #5ba4f0;
+    --fire: #f2853f;
+    --fuel: #33c7a2;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --paper: #0d1318;
+  --panel: #151d25;
+  --ink: #e7edf3;
+  --muted: #95a3b0;
+  --line: #2a3541;
+  --body-fill: #25313d;
+  --air: #5ba4f0;
+  --fire: #f2853f;
+  --fuel: #33c7a2;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.6 var(--text); }
+main { max-width: 1060px; margin: 0 auto; padding: 36px 20px 64px; display: flex; flex-direction: column; gap: 28px; }
+header { display: flex; flex-direction: column; gap: 10px; }
+h1, h2 { font-family: var(--display); font-weight: 600; letter-spacing: 0.01em; text-wrap: balance; margin: 0; }
+h1 { font-size: 46px; line-height: 1.05; }
+h2 { font-size: 28px; line-height: 1.15; }
+h3 { font-size: 16px; font-weight: 600; margin: 0; }
+p { margin: 0; max-width: 66ch; }
+.kicker { font: 500 13px/1.3 var(--mono); color: var(--muted); text-transform: uppercase; letter-spacing: 0.08em; }
+.lede { font-size: 18px; }
+.muted, figcaption, .small { color: var(--muted); }
+.small, figcaption { font-size: 14px; }
+section { display: flex; flex-direction: column; gap: 14px; }
+.sheet { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 18px; }
+.figures { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 0; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
+.figures div { padding: 14px 16px; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); margin: 0 -1px -1px 0; }
+.figures dt { font-size: 13.5px; color: var(--muted); }
+.figures dd { margin: 2px 0 0; font: 500 24px/1.2 var(--mono); }
+.figures dd span { font: 400 13px var(--text); color: var(--muted); }
+dl { margin: 0; }
+figure { margin: 0; display: flex; flex-direction: column; gap: 10px; }
+.draw { overflow-x: auto; }
+.draw svg { display: block; width: 100%; min-width: 860px; height: auto; color: var(--ink); }
+svg text { font: 12px var(--text); fill: currentColor; }
+svg .num { font: 12px var(--mono); }
+svg .dim { fill: var(--muted); }
+svg .head { font: 600 13px var(--text); }
+.wall { fill: var(--body-fill); stroke: currentColor; stroke-width: 1.5; stroke-linejoin: round; }
+.stream { fill: var(--air); fill-opacity: 0.14; }
+.shock { stroke: currentColor; stroke-width: 1; stroke-dasharray: 5 4; fill: none; opacity: 0.7; }
+.flow { stroke: currentColor; stroke-width: 1.5; fill: none; }
+.fuel-line { stroke: var(--fuel); stroke-width: 2.5; fill: none; stroke-linejoin: round; }
+.fuel-fill { fill: var(--fuel); }
+.fuel-box { fill: var(--panel); stroke: var(--fuel); stroke-width: 1.5; }
+.ink-fill { fill: currentColor; }
+.tick { stroke: currentColor; stroke-width: 1; fill: none; }
+.stop-air { stop-color: var(--air); stop-opacity: 0.45; }
+.stop-fire { stop-color: var(--fire); stop-opacity: 0.8; }
+.stop-fade { stop-color: var(--fire); stop-opacity: 0.2; }
+.bar-plain { fill: var(--body-fill); stroke: currentColor; stroke-width: 1; }
+.bar-ram { fill: var(--fire); fill-opacity: 0.4; stroke: currentColor; stroke-width: 1; }
+.bar-scram { fill: var(--fire); fill-opacity: 0.85; stroke: currentColor; stroke-width: 1; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 20px; font-size: 14px; color: var(--muted); }
+.legend i { display: inline-block; width: 14px; height: 14px; border-radius: 3px; vertical-align: -2px; margin-right: 6px; }
+.k-air { background: var(--air); opacity: 0.55; }
+.k-fire { background: var(--fire); }
+.k-fuel { background: var(--fuel); }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 14.5px; }
+th, td { text-align: left; vertical-align: top; padding: 8px 14px 8px 0; border-bottom: 1px solid var(--line); }
+th { font-weight: 600; color: var(--muted); font-size: 13.5px; white-space: nowrap; }
+td:first-child { white-space: nowrap; }
+ol, ul { margin: 0; padding-left: 22px; max-width: 68ch; display: flex; flex-direction: column; gap: 6px; }
+.two { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 22px; }
+.two > div { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+</style>
+</head>
+<body>
+<main>
+
+<header>
+  <div class="kicker">Concept sheet &middot; not a build design</div>
+  <h1>Mach 6 engine concept</h1>
+  <p class="lede">A fuel-cooled scramjet under the belly holds Mach 6. A rocket booster that drops away gets the plane fast enough for the scramjet to light. No engine on sale does this job, so this is a concept sized for the 20 m research plane.</p>
+  <p class="muted">Every number here is a rough estimate from textbook formulas and the plane's test-bench results. Nothing has been simulated in detail or tested.</p>
+</header>
+
+<dl class="figures">
+  <div><dt>Thrust needed at Mach 6</dt><dd>37 <span>kN</span></dd></div>
+  <div><dt>Full thrust, if the engine meets its target</dt><dd>59 <span>kN</span></dd></div>
+  <div><dt>Air swallowed</dt><dd>88 <span>kg each second</span></dd></div>
+  <div><dt>Fuel burnt in cruise</dt><dd>3.8 <span>kg each second</span></dd></div>
+  <div><dt>Time the air spends in the burner</dt><dd>0.9 <span>milliseconds</span></dd></div>
+</dl>
+
+<section>
+  <h2>How it runs</h2>
+  <p>The engine has no moving parts in the airflow. The plane's own speed does the compressing. Air comes in at 1,800 m/s, is squeezed by shock waves, has fuel burnt in it without ever dropping below the speed of sound, and leaves about 300 m/s faster than it arrived. That small gain, on 88 kg of air a second, is the thrust.</p>
+  <figure class="sheet">
+    <div class="legend"><span><i class="k-air"></i>Air</span><span><i class="k-fire"></i>Burning gas</span><span><i class="k-fuel"></i>Fuel</span></div>
+    <div class="draw">
+    <svg viewBox="0 0 1000 458" role="img" aria-label="Side cutaway of the engine under the plane's belly. Air enters from the left, is squeezed by the forebody and intake, passes the isolator, burns in the burner and expands out of the nozzle. Fuel is pumped through the hot walls before it is sprayed in.">
+      <defs>
+        <linearGradient id="gas" gradientUnits="userSpaceOnUse" x1="400" y1="0" x2="985" y2="0">
+          <stop offset="0" class="stop-air"/>
+          <stop offset="0.40" class="stop-air"/>
+          <stop offset="0.50" class="stop-fire"/>
+          <stop offset="0.72" class="stop-fire"/>
+          <stop offset="1" class="stop-fade"/>
+        </linearGradient>
+        <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="ink-fill" d="M0,0 L10,5 L0,10 z"/></marker>
+        <marker id="arr-fuel" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path class="fuel-fill" d="M0,0 L10,5 L0,10 z"/></marker>
+      </defs>
+
+      <!-- air stream caught by the intake -->
+      <path class="stream" d="M0,124 L50,120 L250,160 L400,205 L400,290 L300,258 L0,258 Z"/>
+      <!-- gas inside the duct and the exhaust -->
+      <path fill="url(#gas)" d="M400,205 L500,245 L650,245 L650,229 L698,229 L712,241 L800,212 Q890,190 960,130 L985,120 L985,338 L860,290 L400,290 Z"/>
+      <!-- shock waves -->
+      <line class="shock" x1="50" y1="120" x2="400" y2="290"/>
+      <line class="shock" x1="250" y1="160" x2="400" y2="290"/>
+      <text class="dim" x="150" y="238">shock waves</text>
+
+      <!-- the plane's body and the cowl -->
+      <path class="wall" d="M50,120 L250,160 L400,205 L500,245 L650,245 L650,229 L698,229 L712,241 L800,212 Q890,190 960,130 L960,60 L300,60 Z"/>
+      <path class="wall" d="M400,290 L860,290 L860,302 L470,312 Z"/>
+      <text class="dim" x="300" y="88">underside of the plane</text>
+      <text class="dim" x="490" y="330">cowl</text>
+
+      <!-- flow arrows -->
+      <line class="flow" x1="8" y1="160" x2="40" y2="160" marker-end="url(#arr)"/>
+      <line class="flow" x1="8" y1="200" x2="40" y2="200" marker-end="url(#arr)"/>
+      <line class="flow" x1="8" y1="240" x2="40" y2="240" marker-end="url(#arr)"/>
+      <text x="8" y="282">air in</text>
+      <line class="flow" x1="520" y1="268" x2="600" y2="268" marker-end="url(#arr)"/>
+      <line class="flow" x1="722" y1="262" x2="792" y2="262" marker-end="url(#arr)"/>
+      <line class="flow" x1="880" y1="250" x2="968" y2="226" marker-end="url(#arr)"/>
+      <text x="905" y="300">exhaust out</text>
+
+      <!-- fuel system -->
+      <rect class="fuel-box" x="430" y="95" width="130" height="44" rx="3"/>
+      <text x="495" y="121" text-anchor="middle">Fuel tank</text>
+      <line class="fuel-line" x1="560" y1="117" x2="598" y2="117"/>
+      <circle class="fuel-box" cx="610" cy="117" r="12"/>
+      <text x="610" y="121" text-anchor="middle">P</text>
+      <text class="dim" x="610" y="96" text-anchor="middle">pump</text>
+      <polyline class="fuel-line" points="622,117 905,117 905,152 885,166 800,201 722,227 708,218 642,218 630,228 630,244"/>
+      <line class="fuel-line" x1="740" y1="117" x2="770" y2="117" marker-end="url(#arr-fuel)"/>
+      <line class="fuel-line" x1="860" y1="176.3" x2="838" y2="185.4" marker-end="url(#arr-fuel)"/>
+      <line class="fuel-line" x1="690" y1="218" x2="670" y2="218" marker-end="url(#arr-fuel)"/>
+      <path class="fuel-line" d="M630,246 l10,9 M630,246 l13,4" stroke-width="1.5"/>
+      <text x="690" y="108">cold fuel</text>
+      <text x="760" y="150" text-anchor="middle">fuel runs through</text>
+      <text x="760" y="166" text-anchor="middle">the hot walls</text>
+      <text x="622" y="206" text-anchor="end">then sprays in</text>
+
+      <!-- stations -->
+      <g class="tick">
+        <path d="M50,352 v-7 h350 v7"/><path d="M400,352 v-7 h100 v7"/><path d="M500,352 v-7 h120 v7"/><path d="M620,352 v-7 h180 v7"/><path d="M800,352 v-7 h160 v7"/>
+      </g>
+      <text class="head" x="225" y="372" text-anchor="middle">1 Forebody</text>
+      <text class="head" x="450" y="372" text-anchor="middle">2 Intake</text>
+      <text class="head" x="560" y="372" text-anchor="middle">3 Isolator</text>
+      <text class="head" x="710" y="372" text-anchor="middle">4 Burner</text>
+      <text class="head" x="880" y="372" text-anchor="middle">5 Nozzle</text>
+
+      <text class="dim" x="0" y="394">Speed</text>
+      <text class="num" x="225" y="394" text-anchor="middle">1,800 m/s</text>
+      <text class="num" x="450" y="394" text-anchor="middle">1,480 m/s</text>
+      <text class="num" x="560" y="394" text-anchor="middle">1,300 m/s</text>
+      <text class="num" x="710" y="394" text-anchor="middle">1,250 m/s</text>
+      <text class="num" x="880" y="394" text-anchor="middle">2,100 m/s</text>
+
+      <text class="dim" x="0" y="412">Mach</text>
+      <text class="num" x="225" y="412" text-anchor="middle">6.0</text>
+      <text class="num" x="450" y="412" text-anchor="middle">2.7</text>
+      <text class="num" x="560" y="412" text-anchor="middle">2.1</text>
+      <text class="num" x="710" y="412" text-anchor="middle">1.4</text>
+      <text class="num" x="880" y="412" text-anchor="middle">3.7</text>
+
+      <text class="dim" x="0" y="430">Heat</text>
+      <text class="num" x="225" y="430" text-anchor="middle">-50 &#176;C</text>
+      <text class="num" x="450" y="430" text-anchor="middle">470 &#176;C</text>
+      <text class="num" x="560" y="430" text-anchor="middle">700 &#176;C</text>
+      <text class="num" x="710" y="430" text-anchor="middle">1,800 &#176;C</text>
+      <text class="num" x="880" y="430" text-anchor="middle">600 &#176;C</text>
+
+      <text class="dim" x="0" y="448">Pressure</text>
+      <text class="num" x="225" y="448" text-anchor="middle">0.02 atm</text>
+      <text class="num" x="450" y="448" text-anchor="middle">0.45 atm</text>
+      <text class="num" x="560" y="448" text-anchor="middle">1 atm</text>
+      <text class="num" x="710" y="448" text-anchor="middle">1 atm</text>
+      <text class="num" x="880" y="448" text-anchor="middle">0.02 atm</text>
+    </svg>
+    </div>
+    <figcaption>Side cutaway, nose to the left, in cruise at Mach 6 and 27 km. The numbers under the forebody are for the air as it arrives. The others are at the end of each stage. Mach is the speed divided by the local speed of sound, which rises as the gas heats. The notch in the burner roof is the flame holder: a sheltered pocket where a small flame keeps burning and relights the rest.</figcaption>
+  </figure>
+
+  <div class="scroll">
+  <table>
+    <tr><th>Stage</th><th>What it does</th><th>Why it matters</th></tr>
+    <tr><td>1 Forebody</td><td>The sloping underside of the nose turns the air and sets up shock waves that squeeze it.</td><td>The plane itself is the first half of the engine. Its nose angle sets how much air the engine gets.</td></tr>
+    <tr><td>2 Intake</td><td>The cowl catches the squeezed stream, about 1.7 m&#178; of sky, and narrows it to about a sixth of that area.</td><td>Pressure rises about 25 times with no compressor.</td></tr>
+    <tr><td>3 Isolator</td><td>A plain straight duct. Burning downstream pushes shock waves forward into it.</td><td>It keeps those shocks from reaching the intake. If they do, the intake chokes and thrust is lost at once. Engineers call that an unstart.</td></tr>
+    <tr><td>4 Burner</td><td>Hot fuel is sprayed in through the wall and burns while the gas is still supersonic.</td><td>The fuel has under a thousandth of a second to mix and burn. The duct widens by a half or more along its length so the heat does not choke the flow.</td></tr>
+    <tr><td>5 Nozzle</td><td>The gas expands along the underside of the tail and speeds up.</td><td>The tail is the other half of the engine. Expanding the gas fully needs an exit of about 6 m&#178;, as big as the plane seen from the front, so a real nozzle stops short and loses some thrust. The exhaust also lifts the tail, which the plane's balance must allow for.</td></tr>
+    <tr><td>Fuel loop</td><td>A pump pushes cold fuel through passages in the burner and nozzle walls, then into the air.</td><td>The fuel is the coolant. It arrives at the injectors already hot, which helps it burn in time.</td></tr>
+  </table>
+  </div>
+</section>
+
+<section>
+  <h2>Getting up to speed</h2>
+  <p>A scramjet makes no thrust standing still, and none worth having below about Mach 4. Something else has to carry the plane there. The proven way is to drop it from a carrier aircraft with a solid rocket booster attached.</p>
+  <figure class="sheet">
+    <div class="draw">
+    <svg viewBox="0 0 1000 150" role="img" aria-label="Which engine covers which speeds. The carrier aircraft covers Mach 0 to 0.8, the rocket booster Mach 0.8 to 4.5, and the scramjet Mach 4.5 to 6, starting as a ramjet.">
+      <rect class="bar-plain" x="60" y="44" width="117" height="30"/>
+      <rect class="bar-plain" x="177" y="44" width="543" height="30"/>
+      <rect class="bar-ram" x="720" y="44" width="88" height="30"/>
+      <rect class="bar-scram" x="808" y="44" width="132" height="30"/>
+      <text class="head" x="60" y="34">Carrier aircraft</text>
+      <text class="head" x="448" y="34" text-anchor="middle">Rocket booster, then it drops away</text>
+      <text class="head" x="940" y="34" text-anchor="end">Scramjet</text>
+      <text x="448" y="64" text-anchor="middle">about a minute of burn</text>
+      <text class="dim" x="764" y="94" text-anchor="middle">starts as</text>
+      <text class="dim" x="764" y="109" text-anchor="middle">a ramjet</text>
+      <text class="dim" x="874" y="94" text-anchor="middle">burns</text>
+      <text class="dim" x="874" y="109" text-anchor="middle">supersonic</text>
+      <line class="tick" x1="60" y1="118" x2="940" y2="118"/>
+      <g class="tick"><path d="M60,118 v6 M207,118 v6 M353,118 v6 M500,118 v6 M647,118 v6 M793,118 v6 M940,118 v6"/></g>
+      <g class="num">
+        <text x="60" y="140" text-anchor="middle">0</text><text x="207" y="140" text-anchor="middle">1</text><text x="353" y="140" text-anchor="middle">2</text><text x="500" y="140" text-anchor="middle">3</text><text x="647" y="140" text-anchor="middle">4</text><text x="793" y="140" text-anchor="middle">5</text><text x="940" y="140" text-anchor="middle">Mach 6</text>
+      </g>
+    </svg>
+    </div>
+    <figcaption>What pushes the plane at each speed. The same duct works as a ramjet at first, with the burning mostly below the speed of sound, and shifts to fully supersonic burning by about Mach 5.</figcaption>
+  </figure>
+
+  <div class="two">
+    <div>
+      <h3>The flight, step by step</h3>
+      <ol>
+        <li><strong>Drop.</strong> The carrier releases plane and booster at about Mach 0.8 and 12 km.</li>
+        <li><strong>Boost.</strong> The rocket burns for about a minute and reaches Mach 4.5 near 24 km. The intake stays covered.</li>
+        <li><strong>Separate.</strong> The booster falls away and the intake cover opens.</li>
+        <li><strong>Light.</strong> A fuel that catches easily starts the flame, then the main fuel takes over.</li>
+        <li><strong>Speed up.</strong> At full throttle the plane takes nearly 5 minutes to go from Mach 4.5 to Mach 6 at 27 km, and burns about 1,450 kg of fuel doing it.</li>
+        <li><strong>Cruise.</strong> About two-thirds throttle holds Mach 6. The 1,050 kg of fuel left lasts about 4&#189; minutes.</li>
+        <li><strong>Glide.</strong> Fuel off, and the plane glides down. The design has no landing gear yet.</li>
+      </ol>
+    </div>
+    <div>
+      <h3>How big a booster</h3>
+      <p>Taking a 10.6 tonne plane from Mach 0.8 to Mach 4.5 needs about 10 to 12 tonnes of solid rocket propellant. The booster would weigh more than the plane.</p>
+      <p>Plane and booster together come to about 23 tonnes. That is the weight of a Pegasus rocket, one of the heaviest things regularly dropped from an aircraft.</p>
+      <p>Speeding up on the scramjet is slow and uses over half the fuel. A booster that goes straight to Mach 6 would leave all 2,500 kg for the cruise, about 12 minutes, but needs 16 to 18 tonnes of propellant and makes the whole stack about 30 tonnes.</p>
+      <p class="small">A rocket motor of the smaller size exists: the first stage of the Pegasus launcher holds 12 to 15 tonnes of propellant, and a modified one boosted the X-43A.</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>Why it is hard</h2>
+  <ul>
+    <li><strong>The thrust is a small difference between two large forces.</strong> The exhaust pushes forward with about 196 kN and the incoming air pushes back with about 159 kN. Lose 5% of the exhaust speed and a quarter of the thrust is gone.</li>
+    <li><strong>The flame sits in a 1,300 m/s wind.</strong> Fuel must mix, light and burn in the 1.2 m of burner before it is blown out of the back.</li>
+    <li><strong>The intake can choke.</strong> Too much fuel, or a sudden change of angle, pushes the shocks out of the front. Thrust drops to nothing and the loads on the plane jump.</li>
+    <li><strong>Cooling is only just enough.</strong> The air arriving is already at about 1,400 &#176;C when brought to rest, before any fuel burns. The fuel flow can soak up roughly 11 to 15 MW. The engine walls take in something like 6 to 12 MW, so the margin is thin. Somewhere above Mach 7 a kerosene-type fuel runs out of cooling.</li>
+  </ul>
+</section>
+
+<section>
+  <h2>Engines that exist</h2>
+  <p>None of these can be bought, and the scramjets among them were built for aircraft far smaller than this one. They are here to show what has actually worked.</p>
+  <div class="scroll">
+  <table>
+    <tr><th>Engine</th><th>Type</th><th>What it did</th><th>Why it does not fit</th></tr>
+    <tr><td>SJY61, on the X-51A</td><td>Scramjet, kerosene-type fuel, fuel-cooled</td><td>Ran for 210 seconds and reached Mach 5.1 in 2013, after a rocket boost to Mach 4.8.</td><td>The closest relative of this concept, but its aircraft weighed 1.8 tonnes with booster. This plane is six times heavier.</td></tr>
+    <tr><td>X-43A engine</td><td>Scramjet, hydrogen fuel</td><td>Mach 6.8 and Mach 9.6 in 2004.</td><td>Ran for about ten seconds a flight, on an aircraft 3.7 m long.</td></tr>
+    <tr><td>XLR99, on the X-15</td><td>Rocket</td><td>254 kN of thrust. Took a crewed plane to Mach 6.7 in 1967.</td><td>Carries its own oxygen, so it burns for a minute or two. No cruise.</td></tr>
+    <tr><td>J58, on the SR-71</td><td>Jet engine that works partly as a ramjet at speed</td><td>Cruised at Mach 3.2 for hours.</td><td>Stops at Mach 3.2. Retired.</td></tr>
+    <tr><td>Chimera, by Hermeus</td><td>Jet engine and ramjet sharing one duct</td><td>Switched from jet to ramjet on a test stand in 2022.</td><td>Aimed at Mach 5. Has not flown at that speed, as far as I know.</td></tr>
+    <tr><td>SABRE, by Reaction Engines</td><td>Jet engine with a very fast air cooler</td><td>Its cooler handled Mach 5 air on a test stand in 2019.</td><td>Never built whole. The company closed in 2024.</td></tr>
+  </table>
+  </div>
+  <p class="small">Most scramjet work today is inside military programmes and is not available to anyone outside them.</p>
+</section>
+
+<section>
+  <h2>What this concept does not settle</h2>
+  <ul>
+    <li>The fuel efficiency behind the thrust figures (a specific impulse of 1,000 seconds) is at the good end for this kind of engine. My stage sums only reach it with a near-perfect nozzle and four-fifths of the fuel burning in time.</li>
+    <li>The stage values come from one-dimensional sums: an intake that keeps 36% of the pressure the air could reach, burning at constant pressure, and no friction. A real design needs flow and combustion simulation, then ground tests in a heated wind tunnel.</li>
+    <li>The duct in the 3D model is a simple placeholder. It has no fuel passages, injectors or flame holder, and has not been sized to these numbers.</li>
+    <li>Nothing yet joins a booster to the plane, covers the intake during the boost, or lands the plane.</li>
+    <li>The earlier balance check found the plane tail-heavy. The nozzle's lift on the tail makes that question more important.</li>
+  </ul>
+  <p>Have someone qualified check the design before any of it is used.</p>
+</section>
+
+</main>
+</body>
+</html>
