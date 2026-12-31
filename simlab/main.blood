@@ -1,0 +1,153 @@
+/// `simlab`: a test bench that measures how a 3D model reflects radar, how much air resistance
+/// it meets at supersonic and hypersonic speed, and how much fuel a steady cruise burns.
+namespace simlab
+
+/// Tests how a 3D model reflects radar, how much air resistance it meets, and how much fuel a cruise burns.
+@derive(cli.Command)
+pub struct Simlab {
+    @cli.Command(help: "Built-in shape: sphere, plate, box, cone, cylinder, dihedral or trihedral", default: "sphere")
+    shape: str,
+    @cli.Command(help: "Size of the built-in shape, metres", default: "1")
+    size: f64,
+    @cli.Command(help: "STL model to test in place of a built-in shape", value_name: "FILE")
+    stl: Option<str>,
+    @cli.Command(help: "Units of the STL file: mm or m", default: "mm")
+    units: str,
+    @cli.Command(help: "Way the nose points in the STL file: x, neg-x, y or neg-y (its +z is up)", default: "x")
+    nose: str,
+    @cli.Command(help: "Radar frequency, GHz", default: "3")
+    freq_ghz: f64,
+    @cli.Command(help: "Radar height angle, degrees: 0 level with the model, negative below it", default: "0")
+    elevation: f64,
+    @cli.Command(help: "Step between look directions round the model, degrees", default: "2")
+    az_step: f64,
+    @cli.Command(help: "Rays across the model for reflections between surfaces", default: "300")
+    rays: u64,
+    @cli.Command(help: "Most reflections followed per ray", default: "4")
+    bounces: u64,
+    @cli.Command(help: "Cruise Mach number, 2 or more", default: "6")
+    mach: f64,
+    @cli.Command(help: "Cruise height, km", default: "27")
+    altitude_km: f64,
+    @cli.Command(help: "Mass at the start of the cruise, kg", default: "10000")
+    mass: f64,
+    @cli.Command(help: "Fuel to burn in the cruise, kg", default: "2500")
+    fuel: f64,
+    @cli.Command(help: "Engine specific impulse, seconds", default: "1000")
+    isp: f64,
+    @cli.Command(help: "Intake capture area, square metres", default: "1.5")
+    capture: f64,
+    @cli.Command(help: "Skip the air-resistance and fuel tests")
+    radar_only: bool,
+    @cli.Command(help: "Where to write the report", default: "report.html", value_name: "FILE")
+    out: str,
+}
+
+/// An option holds a value the bench cannot use.
+pub struct BadInput {
+    pub why: str
+}
+
+priv fn load_model(b: Simlab) -> Mesh needs { std.sys.Fs } fails { std.sys.IoError, BadModel, BadInput } {
+    if b.stl is .Some(path) {
+        let scale = if b.units == "mm" { 0.001 } else if b.units == "m" { 1.0 } else { fail BadInput { why: "--units must be mm or m" } }
+        let nose = NoseAxis.parse(b.nose)?
+        let raw = parse_stl(std.sys.Fs.read(path)?, file_title(path))?
+        return raw.to_body(nose, scale)
+    }
+    if b.size <= 0.0 { fail BadInput { why: "--size must be more than zero" } }
+    let d = b.size
+    if b.shape == "sphere" { return shape_sphere(d / 2.0, 64, 128) }
+    if b.shape == "plate" { return shape_plate(d, d) }
+    if b.shape == "box" { return shape_box(d, d, d) }
+    if b.shape == "cone" { return shape_cone(d / 4.0, d, 128) }
+    if b.shape == "cylinder" { return shape_cylinder(d / 4.0, d, 128) }
+    if b.shape == "dihedral" { return shape_dihedral(d, d) }
+    if b.shape == "trihedral" { return shape_trihedral(d) }
+    fail BadInput { why: "--shape must be sphere, plate, box, cone, cylinder, dihedral or trihedral" }
+}
+
+/// The file's name without its folders or its `.stl` ending.
+pub fn file_title(path: str) -> str {
+    let parts = std.text.split(std.text.replace(path, "\\", "/"), "/")
+    let last = parts[parts.len() - 1].clone()
+    std.text.strip_suffix(last, ".stl") catch { NotFound { .. } => last.clone() }
+}
+
+priv fn check(b: Simlab) fails { BadInput } {
+    if b.freq_ghz <= 0.0 { fail BadInput { why: "--freq-ghz must be more than zero" } }
+    if b.az_step < 0.25 || b.az_step > 90.0 { fail BadInput { why: "--az-step must be from 0.25 to 90 degrees" } }
+    if b.elevation < -90.0 || b.elevation > 90.0 { fail BadInput { why: "--elevation must be from -90 to 90 degrees" } }
+    if b.rays < 10 || b.rays > 4000 { fail BadInput { why: "--rays must be from 10 to 4000" } }
+    if b.bounces < 1 || b.bounces > 50 { fail BadInput { why: "--bounces must be from 1 to 50" } }
+    if b.mach < 2.0 || b.mach > 25.0 { fail BadInput { why: "--mach must be from 2 to 25: the air model does not cover slower flight" } }
+    if b.altitude_km < 0.0 || b.altitude_km > 84.0 { fail BadInput { why: "--altitude-km must be from 0 to 84" } }
+    if b.mass <= 0.0 || b.fuel < 0.0 || b.fuel >= b.mass { fail BadInput { why: "--mass must be more than zero and --fuel less than --mass" } }
+    if b.isp <= 0.0 || b.capture < 0.0 { fail BadInput { why: "--isp must be more than zero and --capture not negative" } }
+}
+
+priv fn say(line: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out(line)?
+    std.sys.Stdio.write_out("\n")?
+}
+
+/// Runs every test the options ask for and writes the report.
+pub fn run(b: Simlab) needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError, BadModel, BadInput } {
+    check(b)?
+    let mesh = load_model(b)?
+    let scene = Scene.build(mesh)
+    if scene.tris.len() == 0 { fail BadModel { why: "the model has no facets with any area" } }
+    let stack: Vec<u64> = []
+    let box = mesh.bounds()
+    say("Model: ${mesh.name}, ${scene.tris.len()} facets, ${fx(box.1.x - box.0.x, 2)} m long, ${fx(box.1.y - box.0.y, 2)} m wide, ${fx(box.1.z - box.0.z, 2)} m high")?
+
+    let view = RadarView { freq_hz: b.freq_ghz * 1.0e9, max_bounces: b.bounces, rays_across: b.rays }
+    say("Radar: ${fx(b.freq_ghz, 2)} GHz, looking from all round at ${fx(b.elevation, 1)} degrees elevation ...")?
+    let sweep = radar_sweep(scene, view, b.elevation, b.az_step)
+    let radar = RadarResult { view, elevation_deg: b.elevation, half_window_deg: std.f64.max(5.0, 2.0 * b.az_step), sweep, set: RadarSet {} }
+    say("  nose-on ${fx(to_dbsm(radar.sector(0.0)), 1)} dBsm, side-on ${fx(to_dbsm(radar.sector(90.0)), 1)} dBsm, tail-on ${fx(to_dbsm(radar.sector(180.0)), 1)} dBsm (middle values over a 30-degree sector)")?
+
+    let surf = Surface.measure(scene, 400, mut stack)
+    let flight: Option<FlightResult> = if b.radar_only || !mesh.is_solid() {
+        if !b.radar_only { say("Air and fuel tests skipped: they need a closed solid, and this shape is an open sheet.")? }
+        .None
+    } else {
+        let altitude = b.altitude_km * 1000.0
+        let vehicle = Vehicle { mass_kg: b.mass, fuel_kg: b.fuel, isp_s: b.isp, capture_area: b.capture }
+        say("Air: Mach ${mach_text(b.mach)} at ${fx(b.altitude_km, 1)} km ...")?
+        let alphas = alpha_sweep(scene, surf, b.mach, altitude, mut stack)
+        let cruise = cruise_point(scene, surf, vehicle, b.mach, altitude, mut stack)
+        say("  drag ${fx(cruise.loads.drag / 1000.0, 1)} kN, lift-to-drag ${fx(cruise.loads.lift_to_drag(), 2)}, fuel ${fx(cruise.fuel_flow, 2)} kg/s, thrust to spare ${fx(cruise.thrust_margin() / 1000.0, 1)} kN")?
+        say("Speed: Mach 3 to 10 at the same height ...")?
+        let speeds = speed_sweep(scene, surf, vehicle, altitude, 3.0, 10.0)
+        .Some(FlightResult { vehicle, alphas, cruise, speeds })
+    }
+    let top = scene.top_outline(box.0, box.1, 240, mut stack)
+    let side = scene.side_outline(box.0, box.1, 240, mut stack)
+    let page = report_page(ReportInput { name: mesh.name.clone(), facets: scene.tris.len(), lo: box.0, hi: box.1, surf, radar, flight, top, side })
+    std.sys.write_text(b.out, page)?
+    say("Report written to ${b.out}")?
+}
+
+/// The program entry: read the options, run the bench, or say what was wrong with them.
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    try {
+        let b = cli.parse<Simlab>(std.os.args())?
+        provide { std.tasks.PoolTasks } { run(b)? }
+        0
+    } catch {
+        std.sys.IoError { .. } => {
+            std.sys.Stdio.eprintln("simlab: a file could not be read or written")
+            1
+        },
+        BadModel { why } => {
+            std.sys.Stdio.eprintln("simlab: ${why}")
+            1
+        },
+        BadInput { why } => {
+            std.sys.Stdio.eprintln("simlab: ${why}")
+            2
+        },
+        u => cli.report(u),
+    }
+}

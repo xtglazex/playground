@@ -1,0 +1,15 @@
+namespace simlab
+
+test "a phasor has unit length and the phase it was given" {
+    let p = Cx.polar(0.7)
+    assert std.f64.abs(p.norm_sq() - 1.0) < 1.0e-12
+    assert std.f64.abs(std.f64.atan2(p.im, p.re) - 0.7) < 1.0e-12
+    let sum = p.add(p.scale(-1.0))
+    assert sum.norm_sq() < 1.0e-24
+}
+
+test "sinc is smooth at zero" {
+    assert std.f64.abs(sinc(0.0) - 1.0) < 1.0e-12
+    assert std.f64.abs(sinc(1.0e-5) - sinc(2.0e-4)) < 1.0e-7
+    assert std.f64.abs(sinc(std.f64.PI)) < 1.0e-12
+}

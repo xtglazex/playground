@@ -1,0 +1,176 @@
+/// Ray casting against a mesh, with a bounding-volume tree so each ray tests only nearby facets.
+namespace simlab
+
+/// One box in the tree. A leaf has `count > 0` and owns `items[first .. first + count]`.
+/// An inner node has `count == 0` and children at `first` and `second`.
+@derive(Copy)
+pub struct BvhNode {
+    pub lo: math.DVec3
+    pub hi: math.DVec3
+    pub first: u64
+    pub second: u64
+    pub count: u64
+}
+
+/// Where a ray met the mesh: distance along the ray and the facet's index.
+@derive(Copy)
+pub struct Hit {
+    pub t: f64
+    pub tri: u64
+}
+
+/// A mesh prepared for ray casting.
+pub struct Scene {
+    pub tris: Vec<Tri>
+    pub nodes: Vec<BvhNode>
+    pub items: Vec<u64>
+    pub centre: math.DVec3
+    pub radius: f64
+}
+
+priv const LEAF_SIZE: u64 = 4
+
+priv fn axis_of(v: math.DVec3, axis: u64) -> f64 {
+    if axis == 0 { v.x } else if axis == 1 { v.y } else { v.z }
+}
+
+/// Builds the tree for `mesh`. Facets with no area are dropped.
+pub fn Scene.build(mesh: Mesh) -> Scene {
+    let tris: Vec<Tri> = []
+    for t in mesh.tris {
+        if t.area() > 0.0 { tris.push(t) }
+    }
+    let cents: Vec<math.DVec3> = []
+    let items: Vec<u64> = []
+    for i in 0..tris.len() {
+        cents.push(tris[i].centroid())
+        items.push(i)
+    }
+    let nodes: Vec<BvhNode> = []
+    if tris.len() > 0 {
+        let _ = build_node(mut nodes, mut items, tris, cents, 0, tris.len())
+    }
+    let kept = Mesh { name: mesh.name.clone(), tris: tris.clone() }
+    let sphere = kept.bounding_sphere()
+    Scene { tris, nodes, items, centre: sphere.0, radius: sphere.1 }
+}
+
+priv fn build_node(mut nodes: Vec<BvhNode>, mut items: Vec<u64>, tris: Vec<Tri>, cents: Vec<math.DVec3>, start: u64, end: u64) -> u64 {
+    let lo = math.DVec3.splat(std.f64.INFINITY)
+    let hi = math.DVec3.splat(std.f64.NEG_INFINITY)
+    let clo = lo
+    let chi = hi
+    for k in start..end {
+        let t = tris[items[k]]
+        lo = lo.min(t.a).min(t.b).min(t.c)
+        hi = hi.max(t.a).max(t.b).max(t.c)
+        clo = clo.min(cents[items[k]])
+        chi = chi.max(cents[items[k]])
+    }
+    let index = nodes.len()
+    nodes.push(BvhNode { lo, hi, first: start, second: 0, count: end - start })
+    if end - start <= LEAF_SIZE { return index }
+    let ext = chi.sub(clo)
+    let axis: u64 = if ext.x >= ext.y && ext.x >= ext.z { 0 } else if ext.y >= ext.z { 1 } else { 2 }
+    let mid = (axis_of(clo, axis) + axis_of(chi, axis)) / 2.0
+    let i = start
+    let j = end
+    while i < j {
+        if axis_of(cents[items[i]], axis) < mid {
+            i += 1
+        } else {
+            j -= 1
+            let tmp = items[i]
+            items[i] = items[j]
+            items[j] = tmp
+        }
+    }
+    if i == start || i == end { i = start + (end - start) / 2 }
+    let left = build_node(mut nodes, mut items, tris, cents, start, i)
+    let right = build_node(mut nodes, mut items, tris, cents, i, end)
+    nodes[index] = BvhNode { lo, hi, first: left, second: right, count: 0 }
+    index
+}
+
+priv fn inverse(d: f64) -> f64 {
+    if std.f64.abs(d) < 1.0e-300 { std.f64.copysign(1.0e300, d) } else { 1.0 / d }
+}
+
+/// Whether the ray `origin + t * dir` passes through the box for some `t` in `(0, t_max)`.
+priv fn hits_box(n: BvhNode, origin: math.DVec3, inv: math.DVec3, t_max: f64) -> bool {
+    let x0 = (n.lo.x - origin.x) * inv.x
+    let x1 = (n.hi.x - origin.x) * inv.x
+    let y0 = (n.lo.y - origin.y) * inv.y
+    let y1 = (n.hi.y - origin.y) * inv.y
+    let z0 = (n.lo.z - origin.z) * inv.z
+    let z1 = (n.hi.z - origin.z) * inv.z
+    let near = std.f64.max(std.f64.max(std.f64.min(x0, x1), std.f64.min(y0, y1)), std.f64.min(z0, z1))
+    let far = std.f64.min(std.f64.min(std.f64.max(x0, x1), std.f64.max(y0, y1)), std.f64.max(z0, z1))
+    far >= std.f64.max(near, 0.0) && near < t_max
+}
+
+/// The distance at which the ray meets the facet from either side, or a negative number for a miss.
+pub fn Tri.ray_distance(t: Tri, origin: math.DVec3, dir: math.DVec3) -> f64 {
+    let e1 = t.b.sub(t.a)
+    let e2 = t.c.sub(t.a)
+    let p = dir.cross(e2)
+    let det = e1.dot(p)
+    if std.f64.abs(det) < 1.0e-300 { return -1.0 }
+    let inv = 1.0 / det
+    let s = origin.sub(t.a)
+    let u = s.dot(p) * inv
+    if u < 0.0 || u > 1.0 { return -1.0 }
+    let q = s.cross(e1)
+    let v = dir.dot(q) * inv
+    if v < 0.0 || u + v > 1.0 { return -1.0 }
+    e2.dot(q) * inv
+}
+
+/// The nearest facet the ray meets beyond `t_min`. `stack` is scratch space that is reused between calls.
+pub fn Scene.nearest(s: Scene, origin: math.DVec3, dir: math.DVec3, t_min: f64, mut stack: Vec<u64>) -> Option<Hit> {
+    if s.nodes.len() == 0 { return .None }
+    let inv = math.DVec3 { x: inverse(dir.x), y: inverse(dir.y), z: inverse(dir.z) }
+    let best = std.f64.INFINITY
+    let best_tri: u64 = 0
+    stack.clear()
+    stack.push(0)
+    while stack.len() > 0 {
+        let n = s.nodes[stack.pop() ?? 0]
+        if !hits_box(n, origin, inv, best) { continue }
+        if n.count > 0 {
+            for k in n.first..(n.first + n.count) {
+                let idx = s.items[k]
+                let t = s.tris[idx].ray_distance(origin, dir)
+                if t > t_min && t < best {
+                    best = t
+                    best_tri = idx
+                }
+            }
+        } else {
+            stack.push(n.first)
+            stack.push(n.second)
+        }
+    }
+    if best < std.f64.INFINITY { .Some(Hit { t: best, tri: best_tri }) } else { .None }
+}
+
+/// Whether anything blocks the ray beyond `t_min`.
+pub fn Scene.blocked(s: Scene, origin: math.DVec3, dir: math.DVec3, t_min: f64, mut stack: Vec<u64>) -> bool {
+    if s.nodes.len() == 0 { return false }
+    let inv = math.DVec3 { x: inverse(dir.x), y: inverse(dir.y), z: inverse(dir.z) }
+    stack.clear()
+    stack.push(0)
+    while stack.len() > 0 {
+        let n = s.nodes[stack.pop() ?? 0]
+        if !hits_box(n, origin, inv, std.f64.INFINITY) { continue }
+        if n.count > 0 {
+            for k in n.first..(n.first + n.count) {
+                if s.tris[s.items[k]].ray_distance(origin, dir) > t_min { return true }
+            }
+        } else {
+            stack.push(n.first)
+            stack.push(n.second)
+        }
+    }
+    false
+}

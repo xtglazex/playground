@@ -1,0 +1,327 @@
+/// Air loads at supersonic and hypersonic speed by the local-inclination method.
+///
+/// Each facet gets a pressure from the angle it makes with the oncoming air alone:
+///
+/// - facing the flow at a shallow angle (up to 15 degrees): the exact oblique-shock pressure
+///   (the "tangent wedge" rule), which suits sharp, slender surfaces;
+/// - facing the flow steeply (35 degrees and up): modified Newtonian pressure, which suits blunt
+///   ones; in between, a straight-line mix of the two;
+/// - facing away: Prandtl-Meyer expansion, held to a base pressure of -1/M^2;
+/// - hidden behind something upstream: no pressure (each facet is checked at four points).
+///
+/// Skin friction is a turbulent flat-plate value with a reference-temperature correction.
+/// Surfaces deep inside a duct or hollow are left out altogether: what happens to the air in there
+/// belongs to the engine, and its thrust is taken as net of it.
+/// Not modelled: shock interactions, flow separation, real-gas effects, and anything below about
+/// Mach 2. Expect answers within tens of percent, not percent.
+/// Air loads need a closed solid whose facets face outward.
+namespace simlab
+
+priv const TABLE_STEPS_PER_DEG: u64 = 10
+priv const DEG: f64 = 0.017453292519943295
+
+/// The pitot (stagnation) pressure coefficient behind a normal shock.
+pub fn stagnation_cp(mach: f64) -> f64 {
+    let m2 = mach * mach
+    let a = std.f64.pow((GAMMA + 1.0) * (GAMMA + 1.0) * m2 / (4.0 * GAMMA * m2 - 2.0 * (GAMMA - 1.0)), GAMMA / (GAMMA - 1.0))
+    let b = (1.0 - GAMMA + 2.0 * GAMMA * m2) / (GAMMA + 1.0)
+    (a * b - 1.0) / (0.5 * GAMMA * m2)
+}
+
+/// The weak oblique-shock angle for a flow turned through `turn` radians, or none if the shock detaches.
+pub fn shock_angle(mach: f64, turn: f64) -> Option<f64> {
+    let m2 = mach * mach
+    let t = std.f64.tan(turn)
+    if t < 1.0e-9 { return .Some(std.f64.asin(1.0 / mach)) }
+    let a = 1.0 + 0.5 * (GAMMA - 1.0) * m2
+    let b = 1.0 + 0.5 * (GAMMA + 1.0) * m2
+    let lam2 = (m2 - 1.0) * (m2 - 1.0) - 3.0 * a * b * t * t
+    if lam2 <= 0.0 { return .None }
+    let lam = std.f64.sqrt(lam2)
+    let chi = ((m2 - 1.0) * (m2 - 1.0) * (m2 - 1.0) - 9.0 * a * (a + 0.25 * (GAMMA + 1.0) * m2 * m2) * t * t) / (lam2 * lam)
+    if chi > 1.0 || chi < -1.0 { return .None }
+    let top = m2 - 1.0 + 2.0 * lam * std.f64.cos((4.0 * std.f64.PI + std.f64.acos(chi)) / 3.0)
+    .Some(std.f64.atan(top / (3.0 * a * t)))
+}
+
+/// The Prandtl-Meyer angle in radians.
+pub fn prandtl_meyer(mach: f64) -> f64 {
+    let g = std.f64.sqrt((GAMMA + 1.0) / (GAMMA - 1.0))
+    let b = std.f64.sqrt(mach * mach - 1.0)
+    g * std.f64.atan(b / g) - std.f64.atan(b)
+}
+
+/// The pressure coefficient after the flow expands around a corner of `turn` radians.
+pub fn expansion_cp(mach: f64, turn: f64) -> f64 {
+    let vacuum = -2.0 / (GAMMA * mach * mach)
+    let want = prandtl_meyer(mach) + turn
+    if want >= prandtl_meyer(100.0) { return vacuum }
+    let lo = mach
+    let hi: f64 = 100.0
+    for _ in 0..60u64 {
+        let mid = 0.5 * (lo + hi)
+        if prandtl_meyer(mid) < want { lo = mid } else { hi = mid }
+    }
+    let m2 = 0.5 * (lo + hi)
+    let ratio = (1.0 + 0.5 * (GAMMA - 1.0) * mach * mach) / (1.0 + 0.5 * (GAMMA - 1.0) * m2 * m2)
+    -vacuum * (std.f64.pow(ratio, GAMMA / (GAMMA - 1.0)) - 1.0)
+}
+
+priv fn shock_cp(mach: f64, beta: f64) -> f64 {
+    let s = std.f64.sin(beta)
+    4.0 / (GAMMA + 1.0) * (s * s - 1.0 / (mach * mach))
+}
+
+/// Surface pressure against inclination to the flow, tabulated for one Mach number.
+pub struct PressureLaw {
+    pub mach: f64
+    pub cp_stagnation: f64
+    /// The steepest turn an attached shock can make, degrees.
+    pub detach_deg: f64
+    /// Pressure coefficient from -90 to +90 degrees of inclination.
+    pub table: Vec<f64>
+}
+
+/// Builds the table for `mach`, which must be supersonic.
+pub fn PressureLaw.build(mach: f64) -> PressureLaw {
+    let cp0 = stagnation_cp(mach)
+    let lo: f64 = 0.0
+    let hi: f64 = 89.0 * DEG
+    for _ in 0..50u64 {
+        let mid = 0.5 * (lo + hi)
+        if shock_angle(mach, mid) is .Some(_) { lo = mid } else { hi = mid }
+    }
+    let detach = lo
+    let wedge_only = std.f64.min(15.0 * DEG, 0.5 * detach)
+    let newton_only = std.f64.min(35.0 * DEG, detach)
+    let base = -1.0 / (mach * mach)
+    let table: Vec<f64> = []
+    let count = 180 * TABLE_STEPS_PER_DEG + 1
+    let highest = base
+    for i in 0..count {
+        let incl = (i.to_f64() / TABLE_STEPS_PER_DEG.to_f64() - 90.0) * DEG
+        let s = std.f64.sin(incl)
+        let newton = cp0 * s * s
+        let cp = if incl < 0.0 {
+            std.f64.max(expansion_cp(mach, -incl), base)
+        } else if incl >= newton_only {
+            newton
+        } else {
+            let wedge = if shock_angle(mach, incl) is .Some(b) { shock_cp(mach, b) } else { newton }
+            let share = std.f64.clamp((newton_only - incl) / (newton_only - wedge_only), 0.0, 1.0)
+            share * wedge + (1.0 - share) * newton
+        }
+        highest = std.f64.max(highest, cp)
+        table.push(highest)
+    }
+    PressureLaw { mach, cp_stagnation: cp0, detach_deg: detach / DEG, table }
+}
+
+/// The pressure coefficient on a surface inclined `incl` radians into the flow (negative faces away).
+pub fn PressureLaw.cp(law: PressureLaw, incl: f64) -> f64 {
+    let pos = std.f64.clamp((incl / DEG + 90.0) * TABLE_STEPS_PER_DEG.to_f64(), 0.0, (law.table.len() - 1).to_f64())
+    let i = std.f64.min(std.f64.floor(pos), (law.table.len() - 2).to_f64())
+    let k = i.to_u64()
+    std.f64.lerp(law.table[k], law.table[k + 1], pos - i)
+}
+
+/// The area of the model's shadow when lit along `dir`, found by counting rays on a grid.
+pub fn Scene.shadow_area(s: Scene, dir: math.DVec3, n_side: u64, mut stack: Vec<u64>) -> f64 {
+    if s.tris.len() == 0 || n_side == 0 { return 0.0 }
+    let axes = side_axes(dir)
+    let d = 2.0 * s.radius / n_side.to_f64()
+    let start = s.centre.sub(dir.scale(s.radius + 1.0))
+    let hits: u64 = 0
+    for iy in 0..n_side {
+        let y = (iy.to_f64() + 0.5) * d - s.radius
+        for ix in 0..n_side {
+            let x = (ix.to_f64() + 0.5) * d - s.radius
+            if x * x + y * y > s.radius * s.radius { continue }
+            if s.blocked(start.add(axes.0.scale(x)).add(axes.1.scale(y)), dir, 0.0, mut stack) { hits += 1 }
+        }
+    }
+    hits.to_f64() * d * d
+}
+
+/// What the air-load model needs to know about a shape, worked out once.
+pub struct Surface {
+    /// Whether each facet is open to the outside air. A facet buried where two parts meet, or deep
+    /// inside a duct or hollow, is not: the air loads leave it out.
+    pub wetted: Vec<bool>
+    /// Total area open to the outside air, m^2.
+    pub wetted_area: f64
+    /// Total area left out as buried or inside a duct, m^2.
+    pub hidden_area: f64
+    /// Area of the shape seen from above, m^2. Force coefficients are based on it.
+    pub planform_area: f64
+    /// Area of the shape seen from the front, m^2.
+    pub frontal_area: f64
+    /// Nose-to-tail length, m.
+    pub length: f64
+    /// Position of the nose tip along x, m.
+    pub nose_x: f64
+}
+
+priv const OPEN_SHARE: f64 = 0.15
+
+priv fn ring_escapes(s: Scene, origin: math.DVec3, n: math.DVec3, tilt_deg: f64, count: u64, mut stack: Vec<u64>) -> u64 {
+    let axes = side_axes(n)
+    let tilt = tilt_deg * DEG
+    let found: u64 = 0
+    for k in 0..count {
+        let turn = std.f64.TAU * (k.to_f64() + 0.5) / count.to_f64()
+        let side = axes.0.scale(std.f64.cos(turn)).add(axes.1.scale(std.f64.sin(turn)))
+        let d = n.scale(std.f64.cos(tilt)).add(side.scale(std.f64.sin(tilt)))
+        if !s.blocked(origin, d, 0.0, mut stack) { found += 1 }
+    }
+    found
+}
+
+/// The share of the sky a facet can see: 1 on an open surface, near 0 deep inside a duct,
+/// and 0 where another part lies against it. Sampled along 23 directions.
+pub fn sky_share(s: Scene, t: Tri, eps: f64, mut stack: Vec<u64>) -> f64 {
+    let n = t.normal()
+    let origin = t.centroid().add(n.scale(eps))
+    let found: u64 = if s.blocked(origin, n, 0.0, mut stack) { 0 } else { 1 }
+    found += ring_escapes(s, origin, n, 30.0, 6, mut stack)
+    found += ring_escapes(s, origin, n, 60.0, 8, mut stack)
+    found += ring_escapes(s, origin, n, 80.0, 8, mut stack)
+    found.to_f64() / 23.0
+}
+
+/// Measures the shape. `grid` is the number of rays per side used to find the shadow areas.
+pub fn Surface.measure(s: Scene, grid: u64, mut stack: Vec<u64>) -> Surface {
+    let eps = 1.0e-6 * s.radius + 1.0e-10
+    let wetted: Vec<bool> = []
+    let area: f64 = 0.0
+    let hidden: f64 = 0.0
+    let lo = std.f64.INFINITY
+    let hi = std.f64.NEG_INFINITY
+    for t in s.tris {
+        let wet = sky_share(s, t, eps, mut stack) >= OPEN_SHARE
+        if wet { area += t.area() } else { hidden += t.area() }
+        wetted.push(wet)
+        lo = std.f64.min(lo, std.f64.min(t.a.x, std.f64.min(t.b.x, t.c.x)))
+        hi = std.f64.max(hi, std.f64.max(t.a.x, std.f64.max(t.b.x, t.c.x)))
+    }
+    Surface {
+        wetted,
+        wetted_area: area,
+        hidden_area: hidden,
+        planform_area: s.shadow_area(math.DVec3.Z.neg(), grid, mut stack),
+        frontal_area: s.shadow_area(math.DVec3.X.neg(), grid, mut stack),
+        length: hi - lo,
+        nose_x: hi,
+    }
+}
+
+/// The air and the attitude for one test point.
+@derive(Copy)
+pub struct Flow {
+    pub mach: f64
+    pub air: Air
+    /// Angle of attack, degrees, nose up positive.
+    pub alpha_deg: f64
+    /// Skin temperature used for friction, kelvin.
+    pub wall_temp: f64 = 1000.0
+}
+
+pub fn Flow.speed(f: Flow) -> f64 { f.mach * f.air.sound_speed }
+
+/// Dynamic pressure, Pa.
+pub fn Flow.q(f: Flow) -> f64 { 0.5 * f.air.density * f.speed() * f.speed() }
+
+/// The direction the air moves past the body.
+pub fn Flow.wind(f: Flow) -> math.DVec3 {
+    let a = f.alpha_deg * DEG
+    math.DVec3 { x: -std.f64.cos(a), y: 0.0, z: std.f64.sin(a) }
+}
+
+/// Turbulent skin-friction coefficient over a length, corrected for compressibility
+/// with Eckert's reference temperature.
+pub fn friction_coefficient(f: Flow, length: f64) -> f64 {
+    let t = f.air.temperature
+    let recovery = t * (1.0 + 0.89 * 0.5 * (GAMMA - 1.0) * f.mach * f.mach)
+    let wall = std.f64.min(f.wall_temp, recovery)
+    let t_ref = t * (1.0 + 0.032 * f.mach * f.mach + 0.58 * (wall / t - 1.0))
+    let re = f.air.density * f.speed() * length / f.air.viscosity
+    let re_ref = std.f64.max(re * (t / t_ref) * (f.air.viscosity / air_viscosity(t_ref)), 1000.0)
+    0.455 / std.f64.pow(std.f64.log10(re_ref), 2.58) * (t / t_ref)
+}
+
+/// The air loads at one test point.
+@derive(Copy)
+pub struct Loads {
+    /// Newtons, square to the flight path, up positive.
+    pub lift: f64
+    /// Newtons, along the flight path.
+    pub drag: f64
+    /// The part of the drag that comes from pressure on surfaces facing the flow.
+    pub wave_drag: f64
+    /// The part of the drag that comes from low pressure on surfaces facing away.
+    pub base_drag: f64
+    /// The part of the drag that comes from skin friction.
+    pub friction_drag: f64
+    pub cl: f64
+    pub cd: f64
+    /// How far behind the nose the lift acts, m. Not a number when there is no lift.
+    pub lift_centre: f64
+}
+
+pub fn Loads.lift_to_drag(l: Loads) -> f64 { if l.drag > 0.0 { l.lift / l.drag } else { 0.0 } }
+
+/// Adds up pressure and friction over every facet that touches the air.
+pub fn air_loads(s: Scene, surf: Surface, law: PressureLaw, f: Flow, mut stack: Vec<u64>) -> Loads {
+    let wind = f.wind()
+    let a = f.alpha_deg * DEG
+    let up = math.DVec3 { x: std.f64.sin(a), y: 0.0, z: std.f64.cos(a) }
+    let q = f.q()
+    let cf = friction_coefficient(f, surf.length)
+    let eps = 1.0e-6 * s.radius + 1.0e-10
+    let upstream = wind.neg()
+    let lift: f64 = 0.0
+    let wave: f64 = 0.0
+    let base: f64 = 0.0
+    let friction: f64 = 0.0
+    let normal_force: f64 = 0.0
+    let pitch: f64 = 0.0
+    for i in 0..s.tris.len() {
+        if !surf.wetted[i] { continue }
+        let t = s.tris[i]
+        let n = t.normal()
+        let area = t.area()
+        let g = t.centroid()
+        let into = -wind.dot(n)
+        let incl = std.f64.asin(std.f64.clamp(into, -1.0, 1.0))
+        let force = math.DVec3.ZERO
+        if into > 0.0 {
+            let reached = lit_fraction(s, t, n, upstream, eps, mut stack)
+            force = n.scale(-law.cp(incl) * q * area * reached)
+            wave += force.dot(wind)
+        } else {
+            force = n.scale(-law.cp(incl) * q * area)
+            base += force.dot(wind)
+        }
+        if incl > -30.0 * DEG {
+            let along = wind.add(n.scale(into)).normalize_or_zero()
+            let rub = along.scale(cf * q * area)
+            friction += rub.dot(wind)
+            force = force.add(rub)
+        }
+        lift += force.dot(up)
+        normal_force += force.z
+        pitch += g.z * force.x - g.x * force.z
+    }
+    let drag = wave + base + friction
+    let qs = q * surf.planform_area
+    Loads {
+        lift,
+        drag,
+        wave_drag: wave,
+        base_drag: base,
+        friction_drag: friction,
+        cl: if qs > 0.0 { lift / qs } else { 0.0 },
+        cd: if qs > 0.0 { drag / qs } else { 0.0 },
+        lift_centre: if std.f64.abs(normal_force) > 1.0e-9 * q { surf.nose_x + pitch / normal_force } else { std.f64.NAN },
+    }
+}

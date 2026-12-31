@@ -1,0 +1,82 @@
+/// Reading models from STL files, in either the binary or the text form.
+namespace simlab
+
+/// The file is not an STL this reader understands.
+pub struct BadModel {
+    pub why: str
+}
+
+/// Which way the nose points in the file's own axes. The file's +z is taken as up.
+@derive(Copy, Eq)
+pub enum NoseAxis { PlusX, MinusX, PlusY, MinusY }
+
+/// Reads `x`, `neg-x`, `y` or `neg-y` (also `+x`, `-x`, `+y`, `-y`).
+pub fn NoseAxis.parse(s: str) -> NoseAxis fails { BadModel } {
+    if s == "+x" || s == "x" { return .PlusX }
+    if s == "-x" || s == "neg-x" { return .MinusX }
+    if s == "+y" || s == "y" { return .PlusY }
+    if s == "-y" || s == "neg-y" { return .MinusY }
+    fail BadModel { why: "the nose direction must be x, neg-x, y or neg-y" }
+}
+
+/// Moves a point from file axes to body axes (+x nose, +y left, +z up) and scales it to metres.
+pub fn NoseAxis.to_body(n: NoseAxis, p: math.DVec3, scale: f64) -> math.DVec3 {
+    let q = match n {
+        .PlusX => math.DVec3 { x: p.x, y: p.y, z: p.z },
+        .MinusX => math.DVec3 { x: -p.x, y: -p.y, z: p.z },
+        .PlusY => math.DVec3 { x: p.y, y: -p.x, z: p.z },
+        .MinusY => math.DVec3 { x: -p.y, y: p.x, z: p.z },
+    }
+    q.scale(scale)
+}
+
+/// The same mesh turned to body axes and scaled to metres.
+pub fn Mesh.to_body(m: Mesh, nose: NoseAxis, scale: f64) -> Mesh {
+    let tris: Vec<Tri> = []
+    for t in m.tris {
+        tris.push(Tri { a: nose.to_body(t.a, scale), b: nose.to_body(t.b, scale), c: nose.to_body(t.c, scale) })
+    }
+    Mesh { name: m.name.clone(), tris }
+}
+
+priv fn f32_at(bytes: Vec<u8>, at: u64) -> f64 { std.f32.from_bits(std.bytes.load_u32_le(bytes, at)).to_f64() }
+
+priv fn point_at(bytes: Vec<u8>, at: u64) -> math.DVec3 {
+    math.DVec3 { x: f32_at(bytes, at), y: f32_at(bytes, at + 4), z: f32_at(bytes, at + 8) }
+}
+
+/// Reads an STL file's bytes. Facets come back in the file's own axes and units.
+pub fn parse_stl(bytes: Vec<u8>, name: str) -> Mesh fails { BadModel } {
+    if bytes.len() >= 84 {
+        let count = std.bytes.load_u32_le(bytes, 80).to_u64()
+        if count > 0 && bytes.len() == 84 + count * 50 {
+            let tris: Vec<Tri> = []
+            for i in 0..count {
+                let at = 84 + i * 50 + 12
+                tris.push(Tri { a: point_at(bytes, at), b: point_at(bytes, at + 12), c: point_at(bytes, at + 24) })
+            }
+            return Mesh { name: name.clone(), tris }
+        }
+    }
+    parse_text_stl(bytes, name)?
+}
+
+priv fn parse_text_stl(bytes: Vec<u8>, name: str) -> Mesh fails { BadModel } {
+    let text = bytes.to_str() catch { _ => fail BadModel { why: "the file is neither a binary STL nor a text STL" } }
+    let pts: Vec<math.DVec3> = []
+    for line in std.text.split(text, "\n") {
+        let words = std.text.split_whitespace(line)
+        if words.len() == 4 && words[0] == "vertex" {
+            let x = std.num.parse_f64(words[1]) catch { _ => fail BadModel { why: "a vertex line holds something that is not a number" } }
+            let y = std.num.parse_f64(words[2]) catch { _ => fail BadModel { why: "a vertex line holds something that is not a number" } }
+            let z = std.num.parse_f64(words[3]) catch { _ => fail BadModel { why: "a vertex line holds something that is not a number" } }
+            pts.push(math.DVec3 { x, y, z })
+        }
+    }
+    if pts.len() == 0 || pts.len() % 3 != 0 { fail BadModel { why: "the file holds no complete triangles" } }
+    let tris: Vec<Tri> = []
+    for i in 0..(pts.len() / 3) {
+        tris.push(Tri { a: pts[3 * i], b: pts[3 * i + 1], c: pts[3 * i + 2] })
+    }
+    Mesh { name: name.clone(), tris }
+}

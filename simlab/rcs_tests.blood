@@ -1,0 +1,90 @@
+/// The radar model checked against textbook closed forms.
+namespace simlab
+
+priv fn db_gap(sigma: f64, want: f64) -> f64 { std.f64.abs(to_dbsm(sigma) - to_dbsm(want)) }
+
+priv fn four_pi_over_wavelength_sq(view: RadarView) -> f64 {
+    4.0 * std.f64.PI / (view.wavelength() * view.wavelength())
+}
+
+test "a plate seen square-on returns 4 pi A^2 / wavelength^2" {
+    let s = Scene.build(shape_plate(1.0, 1.0))
+    let view = RadarView { freq_hz: 1.0e10, max_bounces: 1 }
+    let stack: Vec<u64> = []
+    let got = s.echo(look_direction(0.0, 0.0), view, mut stack).rcs()
+    assert db_gap(got, four_pi_over_wavelength_sq(view)) < 1.0e-6
+}
+
+test "a tilted plate follows the sinc pattern" {
+    let s = Scene.build(shape_plate(1.0, 1.0))
+    let view = RadarView { freq_hz: 1.0e10, max_bounces: 1 }
+    let stack: Vec<u64> = []
+    let k = std.f64.TAU / view.wavelength()
+    for step in 1..12u64 {
+        let deg = step.to_f64() * 0.73
+        let th = deg * std.f64.PI / 180.0
+        let pattern = std.f64.cos(th) * sinc(k * std.f64.sin(th))
+        let want = four_pi_over_wavelength_sq(view) * pattern * pattern
+        let got = s.echo(look_direction(deg, 0.0), view, mut stack).rcs()
+        assert std.f64.abs(got - want) < 1.0e-6 * four_pi_over_wavelength_sq(view)
+    }
+}
+
+test "a closed box seen face-on returns what its front face returns" {
+    let s = Scene.build(shape_box(1.0, 1.0, 1.0))
+    let view = RadarView { freq_hz: 1.0e10, max_bounces: 1 }
+    let stack: Vec<u64> = []
+    let got = s.echo(look_direction(0.0, 0.0), view, mut stack).rcs()
+    assert db_gap(got, four_pi_over_wavelength_sq(view)) < 1.0e-6
+}
+
+test "a large sphere returns its shadow area, pi r^2" {
+    let s = Scene.build(shape_sphere(1.0, 64, 128))
+    let view = RadarView { freq_hz: 3.0e9, max_bounces: 1 }
+    let stack: Vec<u64> = []
+    let got = s.echo(look_direction(17.0, 9.0), view, mut stack).rcs()
+    assert db_gap(got, std.f64.PI) < 0.6
+}
+
+test "ray tubes agree with the exact facet integral on a plate" {
+    let s = Scene.build(shape_plate(1.0, 1.0))
+    let view = RadarView { freq_hz: 3.0e9, max_bounces: 1, rays_across: 400 }
+    let stack: Vec<u64> = []
+    let dir = look_direction(1.0, 0.5)
+    let exact = s.direct_return(dir, view.wavelength(), mut stack)
+    let rays = s.ray_return(dir, view, 1, mut stack)
+    assert std.f64.abs(rays.re - exact.re) < 0.02 && std.f64.abs(rays.im - exact.im) < 0.02
+}
+
+test "a dihedral corner returns 8 pi a^2 b^2 / wavelength^2" {
+    let s = Scene.build(shape_dihedral(0.5, 0.5))
+    let view = RadarView { freq_hz: 1.0e10, max_bounces: 3, rays_across: 200 }
+    let stack: Vec<u64> = []
+    let e = s.echo(look_direction(0.0, 0.0), view, mut stack)
+    let want = 2.0 * four_pi_over_wavelength_sq(view) * 0.25 * 0.25
+    assert db_gap(e.rcs(), want) < 0.5
+    assert e.multi.norm_sq() > 100.0 * e.single.norm_sq()
+}
+
+test "a trihedral corner returns 4 pi a^4 / (3 wavelength^2)" {
+    let s = Scene.build(shape_trihedral(0.5))
+    let view = RadarView { freq_hz: 1.0e10, max_bounces: 4, rays_across: 200 }
+    let stack: Vec<u64> = []
+    let e = s.echo(look_direction(0.0, 0.0), view, mut stack)
+    let want = four_pi_over_wavelength_sq(view) * 0.0625 / 3.0
+    assert db_gap(e.rcs(), want) < 0.7
+}
+
+test "a trihedral corner stays bright when turned, a plate does not" {
+    let corner = Scene.build(shape_trihedral(0.5))
+    let plate = Scene.build(shape_plate(0.5, 0.5))
+    let view = RadarView { freq_hz: 1.0e10, max_bounces: 4, rays_across: 160 }
+    let stack: Vec<u64> = []
+    let dir = look_direction(12.0, 8.0)
+    let c0 = corner.echo(look_direction(0.0, 0.0), view, mut stack).rcs()
+    let c1 = corner.echo(dir, view, mut stack).rcs()
+    let p0 = plate.echo(look_direction(0.0, 0.0), view, mut stack).rcs()
+    let p1 = plate.echo(dir, view, mut stack).rcs()
+    assert to_dbsm(c0) - to_dbsm(c1) < 4.0
+    assert to_dbsm(p0) - to_dbsm(p1) > 20.0
+}

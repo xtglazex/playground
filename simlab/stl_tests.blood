@@ -1,0 +1,43 @@
+namespace simlab
+
+test "a text STL gives back its triangle" {
+    let text = "solid t\nfacet normal 0 0 1\n outer loop\n  vertex 0 0 0\n  vertex 1000 0 0\n  vertex 0 2000 0\n endloop\nendfacet\nendsolid t\n"
+    let m = parse_stl(std.bytes.of_str(text), "t")?
+    assert m.tris.len() == 1
+    assert std.f64.abs(total_area(m) - 1.0e6) < 1.0e-6
+}
+
+test "a binary STL gives back its triangle" {
+    let bytes: Vec<u8> = Vec.filled(80, 0u8)
+    bytes.push_u32_le(1)
+    let vals: Vec<f32> = [0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1000.0, 0.0, 0.0, 0.0, 2000.0, 0.0]
+    for v in vals { bytes.push_u32_le(std.f32.to_bits(v)) }
+    bytes.push(0u8)
+    bytes.push(0u8)
+    let m = parse_stl(bytes, "b")?
+    assert m.tris.len() == 1
+    assert std.f64.abs(total_area(m) - 1.0e6) < 1.0e-6
+}
+
+test "a nose along -y turns to +x and millimetres turn to metres" {
+    let p = NoseAxis.MinusY.to_body(math.DVec3 { x: 3000.0, y: -10000.0, z: 500.0 }, 0.001)
+    assert std.f64.abs(p.x - 10.0) < 1.0e-12 && std.f64.abs(p.y - 3.0) < 1.0e-12 && std.f64.abs(p.z - 0.5) < 1.0e-12
+}
+
+test "turning the axes keeps a closed shape facing outward" {
+    let m = shape_box(2.0, 3.0, 4.0)
+    assert std.f64.abs(m.to_body(.MinusY, 1.0).volume() - 24.0) < 1.0e-9
+    assert std.f64.abs(m.to_body(.PlusY, 1.0).volume() - 24.0) < 1.0e-9
+    assert std.f64.abs(m.to_body(.MinusX, 1.0).volume() - 24.0) < 1.0e-9
+}
+
+test "a file that is not a model is refused" {
+    let got = try parse_stl(std.bytes.of_str("hello"), "x")
+    assert got is .Err(_)
+}
+
+test "a model is titled by its file name" {
+    assert file_title("models/research-plane.stl") == "research-plane"
+    assert file_title("wing.STL") == "wing.STL"
+    assert file_title("plain") == "plain"
+}

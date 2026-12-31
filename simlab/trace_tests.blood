@@ -1,0 +1,43 @@
+namespace simlab
+
+test "a ray down the axis meets the near side of a sphere" {
+    let s = Scene.build(shape_sphere(1.0, 32, 64))
+    let stack: Vec<u64> = []
+    let origin = math.DVec3 { x: 5.0, y: 0.013, z: 0.021 }
+    let dir = math.DVec3 { x: -1.0, y: 0.0, z: 0.0 }
+    let hit = s.nearest(origin, dir, 0.0, mut stack)
+    assert hit is .Some(h) && std.f64.abs(h.t - 4.0) < 0.01
+    assert s.blocked(origin, dir, 0.0, mut stack)
+}
+
+test "a ray that passes beside the sphere meets nothing" {
+    let s = Scene.build(shape_sphere(1.0, 32, 64))
+    let stack: Vec<u64> = []
+    let origin = math.DVec3 { x: 5.0, y: 1.5, z: 0.0 }
+    let dir = math.DVec3 { x: -1.0, y: 0.0, z: 0.0 }
+    assert s.nearest(origin, dir, 0.0, mut stack) is .None
+    assert !s.blocked(origin, dir, 0.0, mut stack)
+}
+
+test "the tree finds what a plain search finds" {
+    let mesh = shape_sphere(1.0, 24, 48)
+    let s = Scene.build(mesh)
+    let stack: Vec<u64> = []
+    for i in 0..200u64 {
+        let a = i.to_f64() * 0.37
+        let origin = math.DVec3 { x: 3.0 * std.f64.cos(a), y: 3.0 * std.f64.sin(a), z: std.f64.sin(a * 1.7) }
+        let aim = math.DVec3 { x: 0.3 * std.f64.sin(a * 2.3), y: 0.4 * std.f64.cos(a * 1.1), z: 0.5 * std.f64.sin(a * 0.9) }
+        let dir = aim.sub(origin).normalize_or_zero()
+        let plain = std.f64.INFINITY
+        for t in s.tris {
+            let d = t.ray_distance(origin, dir)
+            if d > 0.0 && d < plain { plain = d }
+        }
+        let got = s.nearest(origin, dir, 0.0, mut stack)
+        if got is .Some(h) {
+            assert std.f64.abs(h.t - plain) < 1.0e-9
+        } else {
+            assert plain == std.f64.INFINITY
+        }
+    }
+}

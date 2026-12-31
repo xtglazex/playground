@@ -1,0 +1,120 @@
+/// The air-load model checked against gas-dynamics tables and simple shapes.
+namespace simlab
+
+priv const D2R: f64 = 0.017453292519943295
+
+priv fn close(got: f64, want: f64, frac: f64) -> bool { std.f64.abs(got - want) <= frac * std.f64.abs(want) }
+
+priv fn flow_at(mach: f64, altitude: f64, alpha_deg: f64) -> Flow {
+    Flow { mach, air: air_at(altitude), alpha_deg }
+}
+
+test "oblique shock angles match the tables" {
+    assert shock_angle(2.0, 10.0 * D2R) is .Some(b) && close(b / D2R, 39.31, 1.0e-3)
+    assert shock_angle(3.0, 20.0 * D2R) is .Some(b) && close(b / D2R, 37.76, 1.0e-3)
+    assert shock_angle(2.0, 30.0 * D2R) is .None
+}
+
+test "Prandtl-Meyer angles match the tables" {
+    assert close(prandtl_meyer(2.0) / D2R, 26.38, 1.0e-3)
+    assert close(prandtl_meyer(6.0) / D2R, 84.96, 1.0e-3)
+    assert close(expansion_cp(2.0, 10.0 * D2R), -0.1615, 1.0e-2)
+}
+
+test "pitot pressure matches the tables" {
+    assert close(stagnation_cp(6.0), 1.818, 1.0e-3)
+    assert close(stagnation_cp(2.0), 1.657, 1.0e-3)
+}
+
+test "pressure rises steadily with inclination and meets its limits" {
+    let law = PressureLaw.build(6.0)
+    assert close(law.detach_deg, 42.4, 1.0e-2)
+    assert std.f64.abs(law.cp(0.0)) < 1.0e-6
+    assert close(law.cp(90.0 * D2R), law.cp_stagnation, 1.0e-9)
+    assert close(law.cp(-90.0 * D2R), -1.0 / 36.0, 1.0e-9)
+    for i in 1..law.table.len() {
+        assert law.table[i] >= law.table[i - 1] - 1.0e-12
+    }
+}
+
+test "a box flying face-on feels pitot pressure in front and base pressure behind" {
+    let s = Scene.build(shape_box(1.0, 1.0, 1.0))
+    let stack: Vec<u64> = []
+    let surf = Surface.measure(s, 200, mut stack)
+    assert close(surf.frontal_area, 1.0, 0.02)
+    assert close(surf.planform_area, 1.0, 0.02)
+    assert close(surf.wetted_area, 6.0, 1.0e-9)
+    let f = flow_at(6.0, 27000.0, 0.0)
+    let loads = air_loads(s, surf, PressureLaw.build(6.0), f, mut stack)
+    assert close(loads.wave_drag, stagnation_cp(6.0) * f.q(), 1.0e-6)
+    assert close(loads.base_drag, f.q() / 36.0, 1.0e-6)
+    assert std.f64.abs(loads.lift) < 1.0e-6 * loads.drag
+    assert loads.friction_drag > 0.0 && loads.friction_drag < 0.02 * loads.drag
+}
+
+test "a sphere's drag coefficient is near the measured 0.92" {
+    let s = Scene.build(shape_sphere(1.0, 48, 96))
+    let stack: Vec<u64> = []
+    let surf = Surface.measure(s, 200, mut stack)
+    let f = flow_at(6.0, 27000.0, 0.0)
+    let loads = air_loads(s, surf, PressureLaw.build(6.0), f, mut stack)
+    let cd = loads.drag / (f.q() * std.f64.PI)
+    assert cd > 0.85 && cd < 1.05
+}
+
+test "a thin slab at 5 degrees lifts like a flat plate" {
+    let s = Scene.build(shape_box(4.0, 2.0, 0.004))
+    let stack: Vec<u64> = []
+    let surf = Surface.measure(s, 400, mut stack)
+    let f = flow_at(6.0, 27000.0, 5.0)
+    let law = PressureLaw.build(6.0)
+    let loads = air_loads(s, surf, law, f, mut stack)
+    let want = (law.cp(5.0 * D2R) - law.cp(-5.0 * D2R)) * std.f64.cos(5.0 * D2R)
+    assert close(law.cp(5.0 * D2R), 0.0396, 0.05)
+    assert close(law.cp(-5.0 * D2R), -0.0214, 0.05)
+    assert close(loads.lift / (f.q() * 8.0), want, 0.03)
+    assert close(loads.lift_centre, 2.0, 0.02)
+}
+
+test "faces buried where two parts touch are left out" {
+    let a = shape_box(1.0, 1.0, 1.0)
+    let tris: Vec<Tri> = []
+    for t in a.tris {
+        tris.push(t)
+        let shift = math.DVec3 { x: 1.0, y: 0.0, z: 0.0 }
+        tris.push(Tri { a: t.a.add(shift), b: t.b.add(shift), c: t.c.add(shift) })
+    }
+    let s = Scene.build(Mesh { name: "two boxes", tris })
+    let stack: Vec<u64> = []
+    let surf = Surface.measure(s, 100, mut stack)
+    assert close(surf.wetted_area, 10.0, 1.0e-9)
+}
+
+test "friction falls as the flow gets faster and hotter" {
+    let slow = friction_coefficient(flow_at(2.0, 27000.0, 0.0), 20.0)
+    let fast = friction_coefficient(flow_at(6.0, 27000.0, 0.0), 20.0)
+    assert fast < slow
+    assert fast > 0.0005 && fast < 0.004
+}
+
+test "the inside of a pipe is left out, its outside is kept" {
+    let outer = shape_cylinder(0.5, 4.0, 48)
+    let tris: Vec<Tri> = []
+    for t in outer.tris {
+        let n = t.normal()
+        if std.f64.abs(n.x) > 0.5 { continue }
+        tris.push(t)
+        let k = 0.8
+        let a = math.DVec3 { x: t.a.x, y: t.a.y * k, z: t.a.z * k }
+        let b = math.DVec3 { x: t.b.x, y: t.b.y * k, z: t.b.z * k }
+        let c = math.DVec3 { x: t.c.x, y: t.c.y * k, z: t.c.z * k }
+        tris.push(Tri { a, b: c, c: b })
+    }
+    let s = Scene.build(Mesh { name: "pipe", tris })
+    let stack: Vec<u64> = []
+    let surf = Surface.measure(s, 100, mut stack)
+    let outside = std.f64.TAU * 0.5 * 4.0
+    let inside = std.f64.TAU * 0.4 * 4.0
+    assert surf.wetted_area > 0.97 * outside && surf.wetted_area < 1.08 * outside
+    assert surf.hidden_area > 0.85 * inside
+}

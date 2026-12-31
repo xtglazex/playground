@@ -1,0 +1,59 @@
+/// The standard atmosphere (1976 model) up to about 85 km.
+namespace simlab
+
+/// Standard gravity, m/s^2.
+pub const G0: f64 = 9.80665
+/// Ratio of specific heats for air, held constant (no hot-gas chemistry).
+pub const GAMMA: f64 = 1.4
+/// Gas constant for air, J/(kg K).
+pub const GAS_R: f64 = 287.053
+/// The Earth radius the standard atmosphere uses, m.
+pub const EARTH_RADIUS: f64 = 6356766.0
+
+/// The state of still air at one height.
+@derive(Copy)
+pub struct Air {
+    /// Kelvin.
+    pub temperature: f64
+    /// Pascals.
+    pub pressure: f64
+    /// kg/m^3.
+    pub density: f64
+    /// m/s.
+    pub sound_speed: f64
+    /// Pa s.
+    pub viscosity: f64
+}
+
+/// Viscosity of air by Sutherland's law, Pa s.
+pub fn air_viscosity(temperature: f64) -> f64 {
+    1.458e-6 * temperature * std.f64.sqrt(temperature) / (temperature + 110.4)
+}
+
+/// The standard atmosphere at a height above sea level in metres, held to the range 0 to 84.8 km.
+pub fn air_at(altitude_m: f64) -> Air {
+    let z = std.f64.clamp(altitude_m, 0.0, 86000.0)
+    let h = std.f64.min(EARTH_RADIUS * z / (EARTH_RADIUS + z), 84852.0)
+    let bases: Vec<f64> = [0.0, 11000.0, 20000.0, 32000.0, 47000.0, 51000.0, 71000.0, 84852.0]
+    let lapses: Vec<f64> = [-0.0065, 0.0, 0.001, 0.0028, 0.0, -0.0028, -0.002]
+    let t: f64 = 288.15
+    let p: f64 = 101325.0
+    for i in 0..lapses.len() {
+        let dh = std.f64.min(h, bases[i + 1]) - bases[i]
+        if dh <= 0.0 { break }
+        if lapses[i] == 0.0 {
+            p = p * std.f64.exp(-G0 * dh / (GAS_R * t))
+        } else {
+            let t1 = t + lapses[i] * dh
+            p = p * std.f64.pow(t1 / t, -G0 / (GAS_R * lapses[i]))
+            t = t1
+        }
+    }
+    Air {
+        temperature: t,
+        pressure: p,
+        density: p / (GAS_R * t),
+        sound_speed: std.f64.sqrt(GAMMA * GAS_R * t),
+        viscosity: air_viscosity(t),
+    }
+}

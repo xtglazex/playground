@@ -1,0 +1,146 @@
+/// Steady cruise: the attitude that holds height, the thrust that needs, and the fuel that burns.
+namespace simlab
+
+/// The numbers the cruise model needs about the vehicle. None of them come from the shape.
+@derive(Copy)
+pub struct Vehicle {
+    /// Mass at the start of the cruise, fuel included, kg.
+    pub mass_kg: f64 = 10000.0
+    /// Fuel that can be burnt in the cruise, kg.
+    pub fuel_kg: f64 = 2500.0
+    /// Engine specific impulse, seconds: thrust per unit weight of fuel burnt each second.
+    pub isp_s: f64 = 1000.0
+    /// Area of the air stream the intake swallows, m^2.
+    pub capture_area: f64 = 1.5
+    /// Fuel burnt per kilogram of air at full throttle.
+    pub fuel_air_ratio: f64 = 0.0676
+}
+
+/// One steady cruise condition.
+@derive(Copy)
+pub struct CruisePoint {
+    pub mach: f64
+    pub altitude: f64
+    /// m/s.
+    pub speed: f64
+    /// Dynamic pressure, Pa.
+    pub q: f64
+    /// Whether an angle of attack was found that holds the height.
+    pub holds_height: bool
+    pub loads: Loads
+    pub alpha_deg: f64
+    /// Thrust at full throttle, N.
+    pub thrust_available: f64
+    /// Fuel burnt each second to match the drag, kg/s.
+    pub fuel_flow: f64
+    /// Fuel burnt each second at full throttle, kg/s.
+    pub fuel_flow_max: f64
+    /// Time until the cruise fuel is gone, s.
+    pub endurance: f64
+    /// Distance covered in that time, m.
+    pub range: f64
+}
+
+/// Thrust left over after drag, N. Negative means it cannot hold this speed.
+pub fn CruisePoint.thrust_margin(c: CruisePoint) -> f64 { c.thrust_available - c.loads.drag }
+
+/// The lift needed to hold height: weight, less the part carried by the curve of the Earth.
+pub fn lift_needed(mass_kg: f64, speed: f64, altitude: f64) -> f64 {
+    let r = EARTH_RADIUS + altitude
+    let g = G0 * (EARTH_RADIUS / r) * (EARTH_RADIUS / r)
+    mass_kg * (g - speed * speed / r)
+}
+
+priv const ALPHA_MIN: f64 = -4.0
+priv const ALPHA_MAX: f64 = 24.0
+
+/// Finds the cruise condition at `mach` and `altitude`.
+pub fn cruise_point(s: Scene, surf: Surface, v: Vehicle, mach: f64, altitude: f64, mut stack: Vec<u64>) -> CruisePoint {
+    let air = air_at(altitude)
+    let law = PressureLaw.build(mach)
+    let base = Flow { mach, air, alpha_deg: 0.0 }
+    let speed = base.speed()
+    let need = lift_needed(v.mass_kg, speed, altitude)
+    let a0 = ALPHA_MIN
+    let a1 = ALPHA_MAX
+    let l0 = air_loads(s, surf, law, Flow { alpha_deg: a0, ..base }, mut stack)
+    let l1 = air_loads(s, surf, law, Flow { alpha_deg: a1, ..base }, mut stack)
+    let holds = l0.lift <= need && l1.lift >= need
+    let alpha = a1
+    let loads = l1
+    if holds {
+        for _ in 0..12u64 {
+            let span = l1.lift - l0.lift
+            let guess = if std.f64.abs(span) > 1.0e-9 { a0 + (need - l0.lift) * (a1 - a0) / span } else { 0.5 * (a0 + a1) }
+            alpha = std.f64.clamp(guess, a0 + 0.02 * (a1 - a0), a1 - 0.02 * (a1 - a0))
+            loads = air_loads(s, surf, law, Flow { alpha_deg: alpha, ..base }, mut stack)
+            if std.f64.abs(loads.lift - need) < 0.002 * std.f64.abs(need) + 1.0 { break }
+            if loads.lift < need {
+                a0 = alpha
+                l0 = loads
+            } else {
+                a1 = alpha
+                l1 = loads
+            }
+        }
+    }
+    let air_flow = air.density * speed * v.capture_area
+    let fuel_flow_max = air_flow * v.fuel_air_ratio
+    let thrust_available = fuel_flow_max * G0 * v.isp_s
+    let fuel_flow = std.f64.max(loads.drag, 0.0) / (G0 * v.isp_s)
+    let relief = need / (v.mass_kg * G0)
+    let burn_to = std.f64.max(v.mass_kg - v.fuel_kg, 1.0)
+    let endurance = if holds && loads.drag > 0.0 && relief > 0.0 {
+        loads.lift_to_drag() * v.isp_s / relief * std.f64.ln(v.mass_kg / burn_to)
+    } else {
+        0.0
+    }
+    CruisePoint {
+        mach,
+        altitude,
+        speed,
+        q: base.q(),
+        holds_height: holds,
+        loads,
+        alpha_deg: alpha,
+        thrust_available,
+        fuel_flow,
+        fuel_flow_max,
+        endurance,
+        range: endurance * speed,
+    }
+}
+
+/// A plain search radar, described by the terms of the radar range equation.
+/// The defaults are round textbook numbers, not those of any real set.
+@derive(Copy)
+pub struct RadarSet {
+    /// Peak transmit power, W.
+    pub power_w: f64 = 100000.0
+    /// Antenna gain, dB, used for both sending and receiving.
+    pub gain_db: f64 = 35.0
+    /// Receiver bandwidth, Hz.
+    pub bandwidth_hz: f64 = 1.0e6
+    /// Receiver noise figure, dB.
+    pub noise_figure_db: f64 = 3.0
+    /// All other losses, dB.
+    pub losses_db: f64 = 6.0
+    /// Signal-to-noise ratio needed to call a detection, dB.
+    pub snr_needed_db: f64 = 13.0
+}
+
+priv fn from_db(db: f64) -> f64 { std.f64.pow(10.0, db / 10.0) }
+
+/// The distance, in metres, at which a single pulse returns just enough signal from a target of
+/// cross section `sigma` square metres. Free space: no ground, no weather, no horizon.
+pub fn RadarSet.range_for(r: RadarSet, sigma: f64, freq_hz: f64) -> f64 {
+    let wavelength = SPEED_OF_LIGHT / freq_hz
+    let g = from_db(r.gain_db)
+    let noise = 1.380649e-23 * 290.0 * r.bandwidth_hz * from_db(r.noise_figure_db)
+    let top = r.power_w * g * g * wavelength * wavelength * std.f64.max(sigma, 0.0)
+    let bottom = 1984.4017075391884 * noise * from_db(r.losses_db) * from_db(r.snr_needed_db)
+    std.f64.sqrt(std.f64.sqrt(top / bottom))
+}
+
+/// The Doppler shift, Hz, of a target closing at `speed` m/s.
+pub fn doppler_shift(speed: f64, freq_hz: f64) -> f64 { 2.0 * speed * freq_hz / SPEED_OF_LIGHT }

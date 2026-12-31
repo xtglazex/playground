@@ -1,0 +1,6 @@
+Package {
+    name: "simlab"
+    version: "0.1.0"
+    entry: "simlab.main"
+    deps: [Dep { name: "math", source: .Blood }]
+}

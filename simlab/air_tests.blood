@@ -1,0 +1,33 @@
+namespace simlab
+
+priv fn within(got: f64, want: f64, frac: f64) -> bool { std.f64.abs(got - want) <= frac * std.f64.abs(want) }
+
+test "sea level is the standard day" {
+    let a = air_at(0.0)
+    assert within(a.temperature, 288.15, 1.0e-9)
+    assert within(a.density, 1.225, 1.0e-3)
+    assert within(a.sound_speed, 340.29, 1.0e-3)
+    assert within(a.viscosity, 1.789e-5, 2.0e-3)
+}
+
+test "11 km and 20 km match the standard tables" {
+    let a = air_at(11019.0)
+    assert within(a.temperature, 216.65, 1.0e-3)
+    assert within(a.pressure, 22632.0, 2.0e-3)
+    let b = air_at(20063.0)
+    assert within(b.pressure, 5474.9, 2.0e-3)
+    assert within(b.density, 0.08803, 2.0e-3)
+}
+
+test "27 km matches the standard tables" {
+    let a = air_at(27000.0)
+    assert within(a.temperature, 223.54, 1.0e-3)
+    assert within(a.density, 0.02928, 5.0e-3)
+    assert within(a.sound_speed, 299.72, 1.0e-3)
+}
+
+test "50 km matches the standard tables" {
+    let a = air_at(50000.0)
+    assert within(a.temperature, 270.65, 1.0e-3)
+    assert within(a.pressure, 79.78, 1.0e-2)
+}

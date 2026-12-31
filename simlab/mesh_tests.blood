@@ -1,0 +1,50 @@
+namespace simlab
+
+priv fn near(a: f64, b: f64, tol: f64) -> bool { std.f64.abs(a - b) <= tol }
+
+priv fn total_area(m: Mesh) -> f64 {
+    let s = 0.0
+    for t in m.tris { s += t.area() }
+    s
+}
+
+test "a box has the area and volume of a box" {
+    let m = shape_box(2.0, 3.0, 4.0)
+    assert near(total_area(m), 52.0, 1.0e-9)
+    assert near(m.volume(), 24.0, 1.0e-9)
+}
+
+test "a fine sphere approaches the true area and volume" {
+    let m = shape_sphere(1.0, 48, 96)
+    assert near(total_area(m), 4.0 * std.f64.PI, 0.02)
+    assert near(m.volume(), 4.0 * std.f64.PI / 3.0, 0.02)
+}
+
+test "closed shapes face outward" {
+    assert shape_cone(1.0, 2.0, 32).volume() > 0.0
+    assert shape_cylinder(1.0, 2.0, 32).volume() > 0.0
+}
+
+test "the trihedral folds are square to each other" {
+    let m = shape_trihedral(1.0)
+    let n0 = m.tris[0].normal()
+    let n1 = m.tris[1].normal()
+    let n2 = m.tris[2].normal()
+    assert near(n0.dot(n1), 0.0, 1.0e-12) && near(n1.dot(n2), 0.0, 1.0e-12) && near(n0.dot(n2), 0.0, 1.0e-12)
+}
+
+test "nose-on looks along +x" {
+    let d = look_direction(0.0, 0.0)
+    assert near(d.x, 1.0, 1.0e-12) && near(d.y, 0.0, 1.0e-12)
+    assert near(look_direction(90.0, 0.0).y, 1.0, 1.0e-12)
+    assert near(look_direction(0.0, 90.0).z, 1.0, 1.0e-12)
+}
+
+test "closed shapes are solids, open sheets are not" {
+    assert shape_box(1.0, 2.0, 3.0).is_solid()
+    assert shape_sphere(1.0, 16, 32).is_solid()
+    assert shape_cone(1.0, 2.0, 24).is_solid()
+    assert !shape_plate(1.0, 1.0).is_solid()
+    assert !shape_dihedral(1.0, 1.0).is_solid()
+    assert !shape_trihedral(1.0).is_solid()
+}

@@ -1,0 +1,29 @@
+/// Complex numbers for wave sums: every radar return here is an amplitude with a phase.
+namespace simlab
+
+/// A complex number `re + j*im`.
+@derive(Copy)
+pub struct Cx {
+    pub re: f64 = 0.0
+    pub im: f64 = 0.0
+}
+
+pub const Cx.ZERO: Cx = Cx { re: 0.0, im: 0.0 }
+
+/// The unit phasor `e^(j*phase)`.
+pub fn Cx.polar(phase: f64) -> Cx {
+    let sc = std.f64.sin_cos(phase)
+    Cx { re: sc.1, im: sc.0 }
+}
+
+pub fn Cx.add(a: Cx, b: Cx) -> Cx { Cx { re: a.re + b.re, im: a.im + b.im } }
+
+pub fn Cx.scale(a: Cx, s: f64) -> Cx { Cx { re: a.re * s, im: a.im * s } }
+
+/// `|a|^2`, which is what received power follows.
+pub fn Cx.norm_sq(a: Cx) -> f64 { a.re * a.re + a.im * a.im }
+
+/// `sin(x)/x`, continuous through zero.
+pub fn sinc(x: f64) -> f64 {
+    if std.f64.abs(x) < 1.0e-4 { 1.0 - x * x / 6.0 } else { std.f64.sin(x) / x }
+}

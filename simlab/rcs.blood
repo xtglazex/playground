@@ -1,0 +1,168 @@
+/// Radar cross section by ray tracing and physical optics.
+///
+/// The model is treated as a perfect electrical conductor, the radar is far away, and it both
+/// sends and receives (monostatic). Two kinds of return are added, each with its phase:
+///
+/// - Direct: every facet the radar can see re-radiates the wave that strikes it. The integral
+///   over a flat facet is evaluated exactly (Gordon's edge formula), so edges are not staircased.
+/// - Multi-bounce: a grid of rays follows mirror reflections from facet to facet. At each later
+///   strike, the patch the ray tube lights re-radiates toward the radar. This is what makes
+///   inside corners and open ducts bright.
+///
+/// Not modelled: edge diffraction, creeping waves, surface waves, polarisation, and absorbing
+/// or non-metal materials. The method is a high-frequency one: it is only meaningful when the
+/// features of the model are several wavelengths across.
+namespace simlab
+
+pub const SPEED_OF_LIGHT: f64 = 299792458.0
+
+/// How the radar looks at the model.
+@derive(Copy)
+pub struct RadarView {
+    /// Radar frequency in hertz.
+    pub freq_hz: f64 = 1.0e10
+    /// The most reflections one ray is followed through.
+    pub max_bounces: u64 = 4
+    /// Rays launched across the model's width, per side of the launch grid.
+    pub rays_across: u64 = 240
+}
+
+pub fn RadarView.wavelength(v: RadarView) -> f64 { SPEED_OF_LIGHT / v.freq_hz }
+
+/// The return from one direction, split by how it came back.
+/// Each part is a complex length-squared; `rcs` turns the sum into square metres.
+@derive(Copy)
+pub struct Echo {
+    pub single: Cx
+    pub multi: Cx
+    pub wavelength: f64
+}
+
+/// The radar cross section in square metres.
+pub fn Echo.rcs(e: Echo) -> f64 {
+    4.0 * std.f64.PI * e.single.add(e.multi).norm_sq() / (e.wavelength * e.wavelength)
+}
+
+/// Square metres to decibels relative to one square metre, floored at -80 dBsm.
+pub fn to_dbsm(sigma: f64) -> f64 { 10.0 * std.f64.log10(std.f64.max(sigma, 1.0e-8)) }
+
+/// The integral of `e^(j w.r)` over a flat facet with unit normal `n`, by Gordon's edge formula.
+pub fn facet_integral(t: Tri, n: math.DVec3, w: math.DVec3) -> Cx {
+    let p = w.sub(n.scale(w.dot(n)))
+    let p2 = p.length_sq()
+    let e0 = t.b.sub(t.a)
+    let e1 = t.c.sub(t.b)
+    let e2 = t.a.sub(t.c)
+    let longest = std.f64.max(e0.length_sq(), std.f64.max(e1.length_sq(), e2.length_sq()))
+    if p2 * longest < 1.0e-10 {
+        return Cx.polar(w.dot(t.centroid())).scale(t.area())
+    }
+    let q = n.cross(p)
+    let sum = edge_term(t.a, e0, p, q, w).add(edge_term(t.b, e1, p, q, w)).add(edge_term(t.c, e2, p, q, w))
+    Cx { re: sum.im / p2, im: -sum.re / p2 }
+}
+
+priv fn edge_term(start: math.DVec3, edge: math.DVec3, p: math.DVec3, q: math.DVec3, w: math.DVec3) -> Cx {
+    let mid = start.add(edge.scale(0.5))
+    Cx.polar(w.dot(mid)).scale(edge.dot(q) * sinc(p.dot(edge) / 2.0))
+}
+
+/// The share of a facet, from 0 to 1, with a clear line of sight along `to_radar`, sampled at four
+/// points. `face` is the facet's normal on the side being looked at.
+pub fn lit_fraction(s: Scene, t: Tri, face: math.DVec3, to_radar: math.DVec3, eps: f64, mut stack: Vec<u64>) -> f64 {
+    let g = t.centroid()
+    let lift = face.scale(eps)
+    let clear: f64 = 0.0
+    if !s.blocked(g.add(lift), to_radar, 0.0, mut stack) { clear += 1.0 }
+    if !s.blocked(g.add(t.a).scale(0.5).add(lift), to_radar, 0.0, mut stack) { clear += 1.0 }
+    if !s.blocked(g.add(t.b).scale(0.5).add(lift), to_radar, 0.0, mut stack) { clear += 1.0 }
+    if !s.blocked(g.add(t.c).scale(0.5).add(lift), to_radar, 0.0, mut stack) { clear += 1.0 }
+    clear / 4.0
+}
+
+/// The direct return: every facet the radar can see, integrated exactly.
+pub fn Scene.direct_return(s: Scene, to_radar: math.DVec3, wavelength: f64, mut stack: Vec<u64>) -> Cx {
+    let k = std.f64.TAU / wavelength
+    let w = to_radar.scale(2.0 * k)
+    let eps = 1.0e-7 * s.radius + 1.0e-10
+    let sum = Cx.ZERO
+    for t in s.tris {
+        let n = t.normal()
+        let c = n.dot(to_radar)
+        if std.f64.abs(c) < 1.0e-9 { continue }
+        let face = if c > 0.0 { n } else { n.neg() }
+        let lit = lit_fraction(s, t, face, to_radar, eps, mut stack)
+        if lit > 0.0 { sum = sum.add(facet_integral(t, n, w).scale(std.f64.abs(c) * lit)) }
+    }
+    sum
+}
+
+/// Two unit vectors square to `d` and to each other.
+pub fn side_axes(d: math.DVec3) -> (math.DVec3, math.DVec3) {
+    let up = if std.f64.abs(d.z) < 0.9 { math.DVec3.Z } else { math.DVec3.X }
+    let u = up.cross(d).normalize_or_zero()
+    (u, d.cross(u))
+}
+
+priv fn mirror(v: math.DVec3, n: math.DVec3) -> math.DVec3 { v.sub(n.scale(2.0 * v.dot(n))) }
+
+/// The return from ray tubes. A strike counts when its number is from `first_strike` up to the
+/// view's `max_bounces`. `first_strike` 2 gives the multi-bounce return; 1 also includes the
+/// direct return, staircased at facet edges, which is useful only as a cross-check.
+pub fn Scene.ray_return(s: Scene, to_radar: math.DVec3, view: RadarView, first_strike: u64, mut stack: Vec<u64>) -> Cx {
+    let sum = Cx.ZERO
+    if s.tris.len() == 0 || view.rays_across == 0 { return sum }
+    let k = std.f64.TAU / view.wavelength()
+    let inward = to_radar.neg()
+    let axes = side_axes(to_radar)
+    let n_side = view.rays_across
+    let d = 2.0 * s.radius / n_side.to_f64()
+    let cell = d * d
+    let eps = 1.0e-7 * s.radius + 1.0e-10
+    let start = s.centre.add(to_radar.scale(s.radius + 1.0))
+    for iy in 0..n_side {
+        let y = (iy.to_f64() + 0.5) * d - s.radius
+        for ix in 0..n_side {
+            let x = (ix.to_f64() + 0.5) * d - s.radius
+            if x * x + y * y > s.radius * s.radius { continue }
+            let origin = start.add(axes.0.scale(x)).add(axes.1.scale(y))
+            let dir = inward
+            let e1 = axes.0
+            let e2 = axes.1
+            let path: f64 = 0.0
+            let strike: u64 = 0
+            while strike < view.max_bounces {
+                let hit = s.nearest(origin, dir, 0.0, mut stack)
+                let .Some(h) = hit else { break }
+                strike += 1
+                let p = origin.add(dir.scale(h.t))
+                let n = s.tris[h.tri].normal()
+                if n.dot(dir) > 0.0 { n = n.neg() }
+                let slope = n.dot(dir)
+                path = if strike == 1 { inward.dot(p) } else { path + h.t }
+                let lifted = p.add(n.scale(eps))
+                if strike >= first_strike && slope < -1.0e-6 && !s.blocked(lifted, to_radar, 0.0, mut stack) {
+                    let turn = to_radar.dot(dir) - 1.0
+                    let ga = k * d * (to_radar.dot(e1) - turn * n.dot(e1) / slope)
+                    let gb = k * d * (to_radar.dot(e2) - turn * n.dot(e2) / slope)
+                    let weight = cell * sinc(ga / 2.0) * sinc(gb / 2.0)
+                    let sign = if strike % 2 == 0 { -1.0 } else { 1.0 }
+                    sum = sum.add(Cx.polar(k * (to_radar.dot(p) - path)).scale(sign * weight))
+                }
+                dir = mirror(dir, n)
+                e1 = mirror(e1, n)
+                e2 = mirror(e2, n)
+                origin = lifted
+            }
+        }
+    }
+    sum
+}
+
+/// The whole return from one direction.
+pub fn Scene.echo(s: Scene, to_radar: math.DVec3, view: RadarView, mut stack: Vec<u64>) -> Echo {
+    let wavelength = view.wavelength()
+    let single = s.direct_return(to_radar, wavelength, mut stack)
+    let multi = if view.max_bounces >= 2 { s.ray_return(to_radar, view, 2, mut stack) } else { Cx.ZERO }
+    Echo { single, multi, wavelength }
+}

@@ -1,0 +1,155 @@
+/// The test runs: each takes a prepared model and returns a table of results.
+namespace simlab
+
+/// The radar return from one direction around the model.
+@derive(Copy)
+pub struct RadarSample {
+    /// Degrees round from the nose: 0 nose-on, 90 left side, 180 tail-on.
+    pub az_deg: f64
+    pub echo: Echo
+}
+
+priv fn echo_from(s: Scene, view: RadarView, az_deg: f64, el_deg: f64) -> Echo {
+    let stack: Vec<u64> = []
+    s.echo(look_direction(az_deg, el_deg), view, mut stack)
+}
+
+/// Looks at the model from all the way round, in steps of `step_deg`, at one elevation.
+pub fn radar_sweep(s: Scene, view: RadarView, el_deg: f64, step_deg: f64) -> Vec<RadarSample> needs { std.tasks.Tasks } {
+    let count = std.f64.max(std.f64.round(360.0 / step_deg), 4.0).to_u64()
+    let azs: Vec<f64> = []
+    for i in 0..count { azs.push(i.to_f64() * 360.0 / count.to_f64()) }
+    let echoes = std.tasks.par_map(azs) { az => echo_from(s, view, az, el_deg) }
+    let out: Vec<RadarSample> = []
+    for i in 0..count { out.push(RadarSample { az_deg: azs[i], echo: echoes[i] }) }
+    out
+}
+
+/// The middle value of a short list. The list is sorted in place.
+pub fn median_of(mut xs: Vec<f64>) -> f64 {
+    if xs.len() == 0 { return 0.0 }
+    for i in 1..xs.len() {
+        let v = xs[i]
+        let j = i
+        while j > 0 && xs[j - 1] > v {
+            xs[j] = xs[j - 1]
+            j -= 1
+        }
+        xs[j] = v
+    }
+    let mid = xs.len() / 2
+    if xs.len() % 2 == 1 { xs[mid] } else { 0.5 * (xs[mid - 1] + xs[mid]) }
+}
+
+/// The middle cross section, in square metres, of the samples within `half_deg` of each sample.
+/// A real target flickers by tens of decibels over a fraction of a degree; the middle value is
+/// the steadier figure.
+pub fn smoothed_rcs(samples: Vec<RadarSample>, half_deg: f64) -> Vec<f64> {
+    let out: Vec<f64> = []
+    for centre in samples {
+        out.push(sector_rcs(samples, centre.az_deg, half_deg))
+    }
+    out
+}
+
+priv fn angle_gap(a: f64, b: f64) -> f64 {
+    let d = std.f64.rem_euclid(a - b, 360.0)
+    std.f64.min(d, 360.0 - d)
+}
+
+/// The middle cross section of the samples within `half_deg` of `centre_deg`.
+pub fn sector_rcs(samples: Vec<RadarSample>, centre_deg: f64, half_deg: f64) -> f64 {
+    let window: Vec<f64> = []
+    for s in samples {
+        if angle_gap(s.az_deg, centre_deg) <= half_deg + 1.0e-9 { window.push(s.echo.rcs()) }
+    }
+    median_of(mut window)
+}
+
+/// The air loads at one angle of attack.
+@derive(Copy)
+pub struct AlphaPoint {
+    pub alpha_deg: f64
+    pub loads: Loads
+}
+
+/// The air loads from -4 to 16 degrees angle of attack at one speed and height.
+pub fn alpha_sweep(s: Scene, surf: Surface, mach: f64, altitude: f64, mut stack: Vec<u64>) -> Vec<AlphaPoint> {
+    let law = PressureLaw.build(mach)
+    let air = air_at(altitude)
+    let out: Vec<AlphaPoint> = []
+    for i in 0..11u64 {
+        let alpha_deg = i.to_f64() * 2.0 - 4.0
+        out.push(AlphaPoint { alpha_deg, loads: air_loads(s, surf, law, Flow { mach, air, alpha_deg }, mut stack) })
+    }
+    out
+}
+
+priv fn cruise_at(s: Scene, surf: Surface, v: Vehicle, mach: f64, altitude: f64) -> CruisePoint {
+    let stack: Vec<u64> = []
+    cruise_point(s, surf, v, mach, altitude, mut stack)
+}
+
+/// Steady cruise at each Mach number from `from` to `to` in steps of a half, at one height.
+pub fn speed_sweep(s: Scene, surf: Surface, v: Vehicle, altitude: f64, from: f64, to: f64) -> Vec<CruisePoint> needs { std.tasks.Tasks } {
+    let machs: Vec<f64> = []
+    let m = from
+    while m <= to + 1.0e-9 {
+        machs.push(m)
+        m += 0.5
+    }
+    std.tasks.par_map(machs) { mach => cruise_at(s, surf, v, mach, altitude) }
+}
+
+/// A run of filled cells in one row of an outline picture.
+@derive(Copy)
+pub struct Run {
+    pub row: u64
+    pub col0: u64
+    pub col1: u64
+}
+
+/// The model's outline seen from one side, as rows of filled cells.
+pub struct Outline {
+    pub cols: u64
+    pub rows: u64
+    pub runs: Vec<Run>
+}
+
+/// Casts one ray per cell along `dir`, starting from a sheet whose top-left corner is `corner`
+/// and whose sides run along `right` and `down`.
+pub fn Scene.outline(s: Scene, corner: math.DVec3, right: math.DVec3, down: math.DVec3, dir: math.DVec3, width: f64, height: f64, cols: u64, mut stack: Vec<u64>) -> Outline {
+    let cell = width / std.f64.max(cols.to_f64(), 1.0)
+    let rows = std.f64.max(std.f64.ceil(height / cell), 1.0).to_u64()
+    let runs: Vec<Run> = []
+    for row in 0..rows {
+        let open = false
+        let first: u64 = 0
+        for col in 0..cols {
+            let p = corner.add(right.scale((col.to_f64() + 0.5) * cell)).add(down.scale((row.to_f64() + 0.5) * cell))
+            let hit = s.blocked(p, dir, 0.0, mut stack)
+            if hit && !open {
+                open = true
+                first = col
+            }
+            if !hit && open {
+                open = false
+                runs.push(Run { row, col0: first, col1: col })
+            }
+        }
+        if open { runs.push(Run { row, col0: first, col1: cols }) }
+    }
+    Outline { cols, rows, runs }
+}
+
+/// The outline seen from above, nose to the right.
+pub fn Scene.top_outline(s: Scene, lo: math.DVec3, hi: math.DVec3, cols: u64, mut stack: Vec<u64>) -> Outline {
+    let corner = math.DVec3 { x: lo.x, y: hi.y, z: hi.z + 1.0 }
+    s.outline(corner, math.DVec3.X, math.DVec3.Y.neg(), math.DVec3.Z.neg(), hi.x - lo.x, hi.y - lo.y, cols, mut stack)
+}
+
+/// The outline seen from the right-hand side, nose to the right.
+pub fn Scene.side_outline(s: Scene, lo: math.DVec3, hi: math.DVec3, cols: u64, mut stack: Vec<u64>) -> Outline {
+    let corner = math.DVec3 { x: lo.x, y: lo.y - 1.0, z: hi.z }
+    s.outline(corner, math.DVec3.X, math.DVec3.Z.neg(), math.DVec3.Y, hi.x - lo.x, hi.z - lo.z, cols, mut stack)
+}

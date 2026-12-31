@@ -1,0 +1,476 @@
+/// The report page: every result of a run as one self-contained HTML file.
+namespace simlab
+
+/// The results of the radar test.
+pub struct RadarResult {
+    pub view: RadarView
+    pub elevation_deg: f64
+    /// Half-width of the window the steadier line takes its middle value over, degrees.
+    pub half_window_deg: f64
+    pub sweep: Vec<RadarSample>
+    pub set: RadarSet
+}
+
+/// The middle cross section, m^2, over the 30-degree sector centred on `az_deg`.
+pub fn RadarResult.sector(r: RadarResult, az_deg: f64) -> f64 { sector_rcs(r.sweep, az_deg, 15.0) }
+
+/// The results of the air and fuel tests.
+pub struct FlightResult {
+    pub vehicle: Vehicle
+    pub alphas: Vec<AlphaPoint>
+    pub cruise: CruisePoint
+    pub speeds: Vec<CruisePoint>
+}
+
+/// Everything the report shows.
+pub struct ReportInput {
+    pub name: str
+    pub facets: u64
+    pub lo: math.DVec3
+    pub hi: math.DVec3
+    pub surf: Surface
+    pub radar: RadarResult
+    pub flight: Option<FlightResult>
+    pub top: Outline
+    pub side: Outline
+}
+
+/// A number with a fixed count of decimals.
+pub fn fx(x: f64, decimals: u64) -> str { std.text.fmt_f64_fixed(x, decimals) }
+
+/// A number with about three figures that matter, whatever its size.
+pub fn fig3(x: f64) -> str {
+    let a = std.f64.abs(x)
+    if a == 0.0 { return "0" }
+    if a >= 100.0 { return fx(x, 0) }
+    if a >= 10.0 { return fx(x, 1) }
+    if a >= 1.0 { return fx(x, 2) }
+    if a >= 0.01 { return fx(x, 3) }
+    std.text.fmt_f64_sci(x, 1)
+}
+
+/// A Mach number with one decimal, or two when it needs them.
+pub fn mach_text(m: f64) -> str {
+    if std.f64.abs(m * 10.0 - std.f64.round(m * 10.0)) < 1.0e-6 { fx(m, 1) } else { fx(m, 2) }
+}
+
+priv fn esc(s: str) -> str {
+    let a = std.text.replace(s, "&", "&amp;")
+    let b = std.text.replace(a, "<", "&lt;")
+    let c = std.text.replace(b, ">", "&gt;")
+    std.text.replace(c, "'", "&#39;")
+}
+
+priv const PAGE_STYLE: str = r#"
+.viz-root{color-scheme:light;--page:#f9f9f9;--surface-1:#ffffff;--text-primary:#191919;--text-secondary:#666666;--grid:#e7e7e7;--axis:#c2c2c2;--border:rgba(11,11,11,0.10);--series-1:#257de0;--series-2:#f47230}
+@media (prefers-color-scheme:dark){:root:where(:not([data-theme="light"])) .viz-root{color-scheme:dark;--page:#0b0b0b;--surface-1:#191919;--text-primary:#efefef;--text-secondary:#9c9c9c;--grid:#303030;--axis:#474747;--border:rgba(255,255,255,0.10);--series-1:#338ced;--series-2:#e76624}}
+:root[data-theme="dark"] .viz-root{color-scheme:dark;--page:#0b0b0b;--surface-1:#191919;--text-primary:#efefef;--text-secondary:#9c9c9c;--grid:#303030;--axis:#474747;--border:rgba(255,255,255,0.10);--series-1:#338ced;--series-2:#e76624}
+*{box-sizing:border-box}
+body{margin:0;background:var(--page);color:var(--text-primary);font:15px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:1040px;margin:0 auto;padding:28px 20px 56px}
+h1{font-size:26px;line-height:1.2;margin:0 0 6px;text-wrap:balance}
+h2{font-size:19px;margin:0 0 4px}
+h3{font-size:14px;margin:18px 0 6px}
+p{margin:6px 0;max-width:72ch}
+.lede,.note,figcaption,.unit,.tile-label{color:var(--text-secondary)}
+.card{background:var(--surface-1);border:1px solid var(--border);border-radius:12px;padding:20px;margin-top:18px}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-top:18px}
+.tile{background:var(--surface-1);border:1px solid var(--border);border-radius:12px;padding:14px 16px}
+.tile-label{font-size:13px}
+.tile-value{font-size:26px;font-weight:600;line-height:1.25}
+.unit{font-size:13px;font-weight:400}
+.row{display:flex;flex-wrap:wrap;gap:20px;align-items:flex-start}
+.row>*{flex:1 1 280px;min-width:0}
+figure{margin:12px 0 0}
+figcaption{font-size:13px;margin-bottom:4px}
+svg{display:block;width:100%;height:auto}
+svg text{font:11px system-ui,-apple-system,"Segoe UI",sans-serif;fill:var(--text-secondary);font-variant-numeric:tabular-nums}
+.grid{stroke:var(--grid);stroke-width:1;fill:none}
+.axis{stroke:var(--axis);stroke-width:1;fill:none}
+.s1{stroke:var(--series-1)}.s2{stroke:var(--series-2)}
+.f1{fill:var(--series-1)}.f2{fill:var(--series-2)}
+.line{fill:none;stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
+.dot{stroke:var(--surface-1);stroke-width:2}
+.hit{fill:var(--text-primary);fill-opacity:0;cursor:default;outline:none}
+.hit:hover,.hit:focus{fill-opacity:0.12}
+.raw{fill:none;stroke:var(--text-secondary);stroke-width:1;stroke-opacity:0.5;stroke-linejoin:round}
+.wash{fill:var(--series-1);fill-opacity:0.10;stroke:none}
+.shape{fill:var(--text-secondary);fill-opacity:0.55;shape-rendering:crispEdges}
+.ring-label{paint-order:stroke;stroke:var(--surface-1);stroke-width:3px}
+.name-label{font-size:12px;fill:var(--text-primary)}
+.legend{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:13px;color:var(--text-secondary);margin:8px 0 0}
+.key{display:inline-block;width:18px;height:0;border-top:2px solid var(--series-1);vertical-align:middle;margin-right:6px}
+.key.k2{border-top-color:var(--series-2)}
+.key.kraw{border-top:1px solid var(--text-secondary);opacity:0.7}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;font-size:13.5px;font-variant-numeric:tabular-nums;margin-top:8px}
+th,td{padding:5px 14px 5px 0;text-align:right;border-bottom:1px solid var(--grid);white-space:nowrap}
+th:first-child,td:first-child{text-align:left}
+th{font-weight:600;color:var(--text-secondary)}
+details{margin-top:10px}
+summary{cursor:pointer;font-size:13px;color:var(--text-secondary)}
+ul{margin:6px 0;padding-left:20px;max-width:76ch}
+li{margin:3px 0}
+#tip{position:absolute;pointer-events:none;background:var(--text-primary);color:var(--surface-1);font-size:12.5px;padding:5px 9px;border-radius:6px;max-width:min(92vw,460px);z-index:5}
+"#
+
+priv const PAGE_SCRIPT: str = r#"
+(function(){
+  var tip=document.getElementById('tip');
+  function show(e){
+    var t=e.target.closest?e.target.closest('[data-tip]'):null;
+    if(!t){tip.hidden=true;return;}
+    tip.textContent=t.getAttribute('data-tip');tip.hidden=false;
+    var r=t.getBoundingClientRect();
+    var x=r.left+r.width/2+window.scrollX-tip.offsetWidth/2;
+    var max=window.scrollX+document.documentElement.clientWidth-tip.offsetWidth-8;
+    tip.style.left=Math.max(window.scrollX+8,Math.min(x,max))+'px';
+    tip.style.top=(r.top+window.scrollY-tip.offsetHeight-8)+'px';
+  }
+  document.addEventListener('mouseover',show);
+  document.addEventListener('focusin',show);
+  document.addEventListener('focusout',function(){tip.hidden=true;});
+})();
+"#
+
+/// The spacing between axis marks that gives about `target` round-numbered marks over `span`.
+pub fn nice_step(span: f64, target: f64) -> f64 {
+    if span <= 0.0 { return 1.0 }
+    let raw = span / target
+    let mag = std.f64.pow(10.0, std.f64.floor(std.f64.log10(raw)))
+    let norm = raw / mag
+    let mult = if norm < 1.5 { 1.0 } else if norm < 3.5 { 2.0 } else if norm < 7.5 { 5.0 } else { 10.0 }
+    mult * mag
+}
+
+priv fn step_decimals(step: f64) -> u64 {
+    if step >= 1.0 { return 0 }
+    std.f64.min(std.f64.ceil(-std.f64.log10(step) - 1.0e-9), 6.0).to_u64()
+}
+
+priv struct Line {
+    name: str
+    class_no: u64
+    ys: Vec<f64>
+}
+
+priv struct ChartText {
+    x_title: str
+    y_title: str
+    /// What a hover note calls the x value, as in "Mach " or "Angle ".
+    x_tip: str
+    x_tip_unit: str
+    y_tip_unit: str
+    x_decimals: u64
+    y_decimals: u64
+}
+
+/// A line chart of one or two series over shared x values, with a hover note on every point.
+priv fn line_chart(xs: Vec<f64>, lines: Vec<Line>, text: ChartText, width: f64, height: f64, end_labels: bool) -> str {
+    let left = 58.0
+    let right = if end_labels { 132.0 } else { 14.0 }
+    let top = 12.0
+    let bottom = 44.0
+    let pw = width - left - right
+    let ph = height - top - bottom
+    let y_lo: f64 = 0.0
+    let y_hi: f64 = 0.0
+    for l in lines {
+        for y in l.ys {
+            y_lo = std.f64.min(y_lo, y)
+            y_hi = std.f64.max(y_hi, y)
+        }
+    }
+    if y_hi - y_lo < 1.0e-12 { y_hi = y_lo + 1.0 }
+    let y_step = nice_step(y_hi - y_lo, 5.0)
+    y_lo = std.f64.floor(y_lo / y_step + 1.0e-9) * y_step
+    y_hi = std.f64.ceil(y_hi / y_step - 1.0e-9) * y_step
+    let x_lo = xs[0]
+    let x_hi = xs[xs.len() - 1]
+    let x_step = nice_step(x_hi - x_lo, 6.0)
+    let yd = step_decimals(y_step)
+    let xd = step_decimals(x_step)
+    let h = "<svg viewBox='0 0 ${fx(width, 0)} ${fx(height, 0)}' role='img' aria-label='${text.y_title} against ${text.x_title}'>"
+    let ty = y_lo
+    while ty <= y_hi + 0.5 * y_step {
+        let py = top + ph * (1.0 - (ty - y_lo) / (y_hi - y_lo))
+        let cls = if std.f64.abs(ty) < 0.5 * y_step { "axis" } else { "grid" }
+        h.push("<line class='${cls}' x1='${fx(left, 1)}' x2='${fx(left + pw, 1)}' y1='${fx(py, 1)}' y2='${fx(py, 1)}'/>")
+        h.push("<text x='${fx(left - 8.0, 1)}' y='${fx(py + 4.0, 1)}' text-anchor='end'>${fx(ty, yd)}</text>")
+        ty += y_step
+    }
+    let tx = std.f64.ceil(x_lo / x_step - 1.0e-9) * x_step
+    while tx <= x_hi + 1.0e-9 {
+        let px = left + pw * (tx - x_lo) / (x_hi - x_lo)
+        h.push("<line class='axis' x1='${fx(px, 1)}' x2='${fx(px, 1)}' y1='${fx(top + ph, 1)}' y2='${fx(top + ph + 4.0, 1)}'/>")
+        h.push("<text x='${fx(px, 1)}' y='${fx(top + ph + 17.0, 1)}' text-anchor='middle'>${fx(tx, xd)}</text>")
+        tx += x_step
+    }
+    h.push("<text x='${fx(left + pw / 2.0, 1)}' y='${fx(height - 6.0, 1)}' text-anchor='middle'>${text.x_title}</text>")
+    let ends: Vec<f64> = []
+    for l in lines {
+        let pts = ""
+        for i in 0..xs.len() {
+            let px = left + pw * (xs[i] - x_lo) / (x_hi - x_lo)
+            let py = top + ph * (1.0 - (l.ys[i] - y_lo) / (y_hi - y_lo))
+            pts.push("${fx(px, 1)},${fx(py, 1)} ")
+            if i + 1 == xs.len() { ends.push(py) }
+        }
+        h.push("<polyline class='line s${l.class_no}' points='${pts}'/>")
+    }
+    let labels_fit = lines.len() < 2 || std.f64.abs(ends[0] - ends[1]) >= 15.0
+    for k in 0..lines.len() {
+        let l = lines[k]
+        for i in 0..xs.len() {
+            let px = left + pw * (xs[i] - x_lo) / (x_hi - x_lo)
+            let py = top + ph * (1.0 - (l.ys[i] - y_lo) / (y_hi - y_lo))
+            let label = if lines.len() > 1 { "${l.name}: " } else { "" }
+            let tip = "${text.x_tip}${fx(xs[i], text.x_decimals)}${text.x_tip_unit} - ${label}${fx(l.ys[i], text.y_decimals)}${text.y_tip_unit}"
+            h.push("<circle class='dot f${l.class_no}' cx='${fx(px, 1)}' cy='${fx(py, 1)}' r='4'/>")
+            h.push("<circle class='hit' tabindex='0' data-tip='${tip}' cx='${fx(px, 1)}' cy='${fx(py, 1)}' r='10'/>")
+        }
+        if end_labels && labels_fit {
+            h.push("<text class='name-label' x='${fx(left + pw + 12.0, 1)}' y='${fx(ends[k] + 4.0, 1)}'>${l.name}</text>")
+        }
+    }
+    h.push("</svg>")
+    h
+}
+
+priv fn polar_point(cx: f64, cy: f64, radius: f64, az_deg: f64) -> (f64, f64) {
+    let a = az_deg * std.f64.PI / 180.0
+    (cx + radius * std.f64.cos(a), cy - radius * std.f64.sin(a))
+}
+
+/// The radar cross section all the way round the model, nose to the right as in the top view.
+priv fn polar_chart(r: RadarResult, smooth: Vec<f64>) -> str {
+    let cx = 280.0
+    let cy = 220.0
+    let full = 170.0
+    let hi_db: f64 = -80.0
+    let lo_seen: f64 = 80.0
+    for i in 0..r.sweep.len() {
+        hi_db = std.f64.max(hi_db, std.f64.max(to_dbsm(r.sweep[i].echo.rcs()), to_dbsm(smooth[i])))
+        lo_seen = std.f64.min(lo_seen, to_dbsm(smooth[i]))
+    }
+    let top_db = std.f64.ceil(hi_db / 10.0 - 1.0e-9) * 10.0
+    let floor_db = std.f64.min(std.f64.max(std.f64.floor(lo_seen / 10.0) * 10.0 - 10.0, top_db - 60.0), top_db - 20.0)
+    let h = "<svg viewBox='0 0 560 440' role='img' aria-label='Radar cross section in every direction round the model'>"
+    let ring = floor_db + 10.0
+    while ring <= top_db + 1.0e-9 {
+        let rr = full * (ring - floor_db) / (top_db - floor_db)
+        h.push("<circle class='grid' cx='${fx(cx, 0)}' cy='${fx(cy, 0)}' r='${fx(rr, 1)}'/>")
+        ring += 10.0
+    }
+    for k in 0..12u64 {
+        let p = polar_point(cx, cy, full, k.to_f64() * 30.0)
+        h.push("<line class='grid' x1='${fx(cx, 0)}' y1='${fx(cy, 0)}' x2='${fx(p.0, 1)}' y2='${fx(p.1, 1)}'/>")
+    }
+    let raw = ""
+    let line = ""
+    for i in 0..r.sweep.len() {
+        let az = r.sweep[i].az_deg
+        let raw_r = full * std.f64.clamp((to_dbsm(r.sweep[i].echo.rcs()) - floor_db) / (top_db - floor_db), 0.0, 1.0)
+        let smooth_r = full * std.f64.clamp((to_dbsm(smooth[i]) - floor_db) / (top_db - floor_db), 0.0, 1.0)
+        let a = polar_point(cx, cy, raw_r, az)
+        let b = polar_point(cx, cy, smooth_r, az)
+        raw.push("${fx(a.0, 1)},${fx(a.1, 1)} ")
+        line.push("${fx(b.0, 1)},${fx(b.1, 1)} ")
+    }
+    h.push("<polygon class='wash' points='${line}'/>")
+    h.push("<polygon class='raw' points='${raw}'/>")
+    h.push("<polygon class='line s1' points='${line}'/>")
+    let ring2 = floor_db + 10.0
+    while ring2 <= top_db + 1.0e-9 {
+        let p = polar_point(cx, cy, full * (ring2 - floor_db) / (top_db - floor_db), 60.0)
+        h.push("<text class='ring-label' x='${fx(p.0, 1)}' y='${fx(p.1 + 4.0, 1)}' text-anchor='middle'>${fx(ring2, 0)}</text>")
+        ring2 += 10.0
+    }
+    h.push("<text class='name-label' x='${fx(cx + full + 10.0, 0)}' y='${fx(cy + 4.0, 0)}'>Nose 0&#176;</text>")
+    h.push("<text class='name-label' x='${fx(cx - full - 10.0, 0)}' y='${fx(cy + 4.0, 0)}' text-anchor='end'>Tail 180&#176;</text>")
+    h.push("<text class='name-label' x='${fx(cx, 0)}' y='${fx(cy - full - 10.0, 0)}' text-anchor='middle'>Left side 90&#176;</text>")
+    h.push("<text class='name-label' x='${fx(cx, 0)}' y='${fx(cy + full + 20.0, 0)}' text-anchor='middle'>Right side 270&#176;</text>")
+    for i in 0..r.sweep.len() {
+        let az = r.sweep[i].az_deg
+        let smooth_r = full * std.f64.clamp((to_dbsm(smooth[i]) - floor_db) / (top_db - floor_db), 0.0, 1.0)
+        let b = polar_point(cx, cy, smooth_r, az)
+        let tip = "${fx(az, 0)} degrees - middle value ${fx(to_dbsm(smooth[i]), 1)} dBsm (${fig3(smooth[i])} m2), this direction ${fx(to_dbsm(r.sweep[i].echo.rcs()), 1)} dBsm"
+        h.push("<circle class='hit' tabindex='0' data-tip='${tip}' cx='${fx(b.0, 1)}' cy='${fx(b.1, 1)}' r='6'/>")
+    }
+    h.push("</svg>")
+    h
+}
+
+priv fn outline_svg(o: Outline, label: str) -> str {
+    let h = "<svg viewBox='0 0 ${o.cols} ${o.rows}' role='img' aria-label='${label}' preserveAspectRatio='xMidYMid meet'>"
+    for run in o.runs {
+        h.push("<rect class='shape' x='${run.col0}' y='${run.row}' width='${run.col1 - run.col0}' height='1'/>")
+    }
+    h.push("</svg>")
+    h
+}
+
+priv fn tile(label: str, value: str, unit: str) -> str {
+    "<div class='tile'><div class='tile-label'>${label}</div><div class='tile-value'>${value} <span class='unit'>${unit}</span></div></div>"
+}
+
+priv fn row2(name: str, value: str) -> str { "<tr><td>${name}</td><td>${value}</td></tr>" }
+
+priv fn radar_section(r: RadarResult) -> str {
+    let smooth = smoothed_rcs(r.sweep, r.half_window_deg)
+    let freq = r.view.freq_hz
+    let h = "<section class='card'><h2>Radar reflection</h2>"
+    h.push("<p class='lede'>How strongly the model sends a ${fx(freq / 1.0e9, 2)} GHz radar signal straight back, seen from every direction round it at ${fx(r.elevation_deg, 1)}&#176; elevation. The scale is decibels relative to one square metre (dBsm): 0 is the reflection of a 1 m&#178; target, every 10 up is ten times stronger.</p>")
+    h.push("<div class='row'><figure><div class='legend'><span><i class='key'></i>Middle value over &#177;${fx(r.half_window_deg, 0)}&#176;</span><span><i class='key kraw'></i>Each direction as computed</span></div>")
+    h.push(polar_chart(r, smooth))
+    h.push("<figcaption>Rings are dBsm. Further from the centre means a stronger reflection. Point at the line for values.</figcaption></figure>")
+    h.push("<div><h3>By side</h3><div class='scroll'><table><tr><th>Seen from</th><th>Cross section</th><th>dBsm</th><th>Example detection range</th></tr>")
+    let names: Vec<str> = ["Nose-on", "Left side", "Tail-on", "Right side"]
+    for k in 0..4u64 {
+        let sigma = r.sector(k.to_f64() * 90.0)
+        h.push("<tr><td>${names[k]}</td><td>${fig3(sigma)} m&#178;</td><td>${fx(to_dbsm(sigma), 1)}</td><td>${fx(r.set.range_for(sigma, freq) / 1000.0, 0)} km</td></tr>")
+    }
+    h.push("</table></div>")
+    h.push("<p class='note'>Each row is the middle value over a 30&#176; sector. The detection range is where one pulse from an example radar just returns enough signal in empty space: ${fx(r.set.power_w / 1000.0, 0)} kW peak power, ${fx(r.set.gain_db, 0)} dB antenna gain, ${fx(r.set.bandwidth_hz / 1.0e6, 1)} MHz bandwidth, ${fx(r.set.noise_figure_db, 0)} dB noise figure, ${fx(r.set.losses_db, 0)} dB losses, ${fx(r.set.snr_needed_db, 0)} dB signal-to-noise needed. These are round textbook numbers, not a real radar. Range grows with the fourth root of cross section, so a reflection 16 times stronger is seen only twice as far away.</p><p class='note'>If the model is the same on both sides, its left and right figures should match. Any gap between them shows how much these figures scatter.</p></div></div>")
+    h.push("<details><summary>Show the numbers</summary><div class='scroll'><table><tr><th>Direction</th><th>This direction, dBsm</th><th>Middle value, dBsm</th><th>Middle value, m&#178;</th></tr>")
+    for i in 0..r.sweep.len() {
+        h.push("<tr><td>${fx(r.sweep[i].az_deg, 1)}&#176;</td><td>${fx(to_dbsm(r.sweep[i].echo.rcs()), 1)}</td><td>${fx(to_dbsm(smooth[i]), 1)}</td><td>${fig3(smooth[i])}</td></tr>")
+    }
+    h.push("</table></div></details></section>")
+    h
+}
+
+priv fn flight_section(f: FlightResult, surf: Surface) -> str {
+    let c = f.cruise
+    let xs: Vec<f64> = []
+    let cl: Vec<f64> = []
+    let cd: Vec<f64> = []
+    let ld: Vec<f64> = []
+    for a in f.alphas {
+        xs.push(a.alpha_deg)
+        cl.push(a.loads.cl)
+        cd.push(a.loads.cd)
+        ld.push(a.loads.lift_to_drag())
+    }
+    let h = "<section class='card'><h2>Air resistance</h2>"
+    h.push("<p class='lede'>Lift and drag at Mach ${mach_text(c.mach)} and ${fx(c.altitude / 1000.0, 1)} km as the nose is tilted up. Coefficients are forces divided by dynamic pressure (${fx(c.q / 1000.0, 1)} kPa here) and by the area seen from above (${fx(surf.planform_area, 1)} m&#178;).</p><div class='row'>")
+    h.push("<figure><figcaption>Lift coefficient</figcaption>")
+    h.push(line_chart(xs, [Line { name: "Lift coefficient", class_no: 1, ys: cl }], ChartText { x_title: "Angle of attack, degrees", y_title: "Lift coefficient", x_tip: "", x_tip_unit: " degrees", y_tip_unit: "", x_decimals: 0, y_decimals: 4 }, 330.0, 250.0, false))
+    h.push("</figure><figure><figcaption>Drag coefficient</figcaption>")
+    h.push(line_chart(xs, [Line { name: "Drag coefficient", class_no: 1, ys: cd }], ChartText { x_title: "Angle of attack, degrees", y_title: "Drag coefficient", x_tip: "", x_tip_unit: " degrees", y_tip_unit: "", x_decimals: 0, y_decimals: 4 }, 330.0, 250.0, false))
+    h.push("</figure><figure><figcaption>Lift divided by drag</figcaption>")
+    h.push(line_chart(xs, [Line { name: "Lift divided by drag", class_no: 1, ys: ld }], ChartText { x_title: "Angle of attack, degrees", y_title: "Lift divided by drag", x_tip: "", x_tip_unit: " degrees", y_tip_unit: "", x_decimals: 0, y_decimals: 2 }, 330.0, 250.0, false))
+    h.push("</figure></div><details><summary>Show the numbers</summary><div class='scroll'><table><tr><th>Angle of attack</th><th>Lift coefficient</th><th>Drag coefficient</th><th>Lift / drag</th><th>Lift, kN</th><th>Drag, kN</th></tr>")
+    for a in f.alphas {
+        h.push("<tr><td>${fx(a.alpha_deg, 0)}&#176;</td><td>${fx(a.loads.cl, 4)}</td><td>${fx(a.loads.cd, 4)}</td><td>${fx(a.loads.lift_to_drag(), 2)}</td><td>${fx(a.loads.lift / 1000.0, 1)}</td><td>${fx(a.loads.drag / 1000.0, 1)}</td></tr>")
+    }
+    h.push("</table></div></details>")
+    h.push("<h3>Steady cruise at Mach ${mach_text(c.mach)}</h3>")
+    if c.holds_height {
+        h.push("<p>To hold height with ${fx(f.vehicle.mass_kg, 0)} kg on board, the nose sits ${fx(c.alpha_deg, 1)}&#176; above the flight path.</p>")
+    } else {
+        h.push("<p><strong>It cannot hold this height.</strong> Even at ${fx(c.alpha_deg, 0)}&#176; nose-up the lift is less than the ${fx(lift_needed(f.vehicle.mass_kg, c.speed, c.altitude) / 1000.0, 0)} kN needed. The figures below are for that angle.</p>")
+    }
+    let drag = std.f64.max(c.loads.drag, 1.0e-9)
+    h.push("<div class='scroll'><table><tr><th>Quantity</th><th>Value</th></tr>")
+    h.push(row2("Speed", "${fx(c.speed, 0)} m/s"))
+    h.push(row2("Lift", "${fx(c.loads.lift / 1000.0, 1)} kN"))
+    h.push(row2("Drag", "${fx(c.loads.drag / 1000.0, 1)} kN"))
+    h.push(row2("&#8195;from surfaces facing the flow", "${fx(c.loads.wave_drag / 1000.0, 1)} kN (${fx(100.0 * c.loads.wave_drag / drag, 0)}%)"))
+    h.push(row2("&#8195;from suction on surfaces facing away", "${fx(c.loads.base_drag / 1000.0, 1)} kN (${fx(100.0 * c.loads.base_drag / drag, 0)}%)"))
+    h.push(row2("&#8195;from skin friction", "${fx(c.loads.friction_drag / 1000.0, 1)} kN (${fx(100.0 * c.loads.friction_drag / drag, 0)}%)"))
+    h.push(row2("Lift divided by drag", fx(c.loads.lift_to_drag(), 2)))
+    if !std.f64.is_nan(c.loads.lift_centre) {
+        h.push(row2("Where the lift acts", "${fx(c.loads.lift_centre, 1)} m behind the nose"))
+    }
+    h.push("</table></div></section>")
+
+    let machs: Vec<f64> = []
+    let drags: Vec<f64> = []
+    let thrusts: Vec<f64> = []
+    let fastest: f64 = 0.0
+    for p in f.speeds {
+        machs.push(p.mach)
+        drags.push(p.loads.drag / 1000.0)
+        thrusts.push(p.thrust_available / 1000.0)
+        if p.holds_height && p.thrust_margin() >= 0.0 { fastest = std.f64.max(fastest, p.mach) }
+    }
+    h.push("<section class='card'><h2>Speed and fuel</h2>")
+    h.push("<p class='lede'>Steady cruise at each speed at ${fx(c.altitude / 1000.0, 1)} km. It can hold a speed only where the engine&#39;s full thrust is at least the drag. Thrust comes from the air the intake swallows (${fx(f.vehicle.capture_area, 2)} m&#178; of the stream), burning ${fx(f.vehicle.fuel_air_ratio, 4)} kg of fuel per kg of air at a specific impulse of ${fx(f.vehicle.isp_s, 0)} s.</p>")
+    h.push("<figure><div class='legend'><span><i class='key'></i>Drag</span><span><i class='key k2'></i>Full thrust</span></div>")
+    h.push(line_chart(machs, [Line { name: "Drag", class_no: 1, ys: drags }, Line { name: "Full thrust", class_no: 2, ys: thrusts }], ChartText { x_title: "Mach number", y_title: "Force, kN", x_tip: "Mach ", x_tip_unit: "", y_tip_unit: " kN", x_decimals: 1, y_decimals: 1 }, 700.0, 300.0, true))
+    h.push("<figcaption>Force in kilonewtons against Mach number.</figcaption></figure>")
+    if fastest >= machs[machs.len() - 1] {
+        h.push("<p><strong>Full thrust is above drag at the fastest speed tested, so this test finds no top speed.</strong> That says more about the inputs than about the shape: the specific impulse is held fixed at every speed, and a real engine gives less the faster it goes.</p>")
+    } else if fastest > 0.0 {
+        h.push("<p>Fastest tested speed with thrust to spare: <strong>Mach ${fx(fastest, 1)}</strong>. The specific impulse is held fixed at every speed, which flatters the fast end: a real engine gives less the faster it goes.</p>")
+    } else {
+        h.push("<p><strong>At no tested speed does full thrust match the drag</strong> while holding this height.</p>")
+    }
+    h.push("<div class='scroll'><table><tr><th>Mach</th><th>Speed, m/s</th><th>Nose-up angle</th><th>Drag, kN</th><th>Full thrust, kN</th><th>To spare, kN</th><th>Fuel burn, kg/s</th><th>Fuel lasts, min</th><th>Range, km</th></tr>")
+    for p in f.speeds {
+        if p.holds_height {
+            h.push("<tr><td>${fx(p.mach, 1)}</td><td>${fx(p.speed, 0)}</td><td>${fx(p.alpha_deg, 1)}&#176;</td><td>${fx(p.loads.drag / 1000.0, 1)}</td><td>${fx(p.thrust_available / 1000.0, 1)}</td><td>${fx(p.thrust_margin() / 1000.0, 1)}</td><td>${fx(p.fuel_flow, 2)}</td><td>${fx(p.endurance / 60.0, 1)}</td><td>${fx(p.range / 1000.0, 0)}</td></tr>")
+        } else {
+            h.push("<tr><td>${fx(p.mach, 1)}</td><td>${fx(p.speed, 0)}</td><td colspan='7' style='text-align:left'>Cannot hold this height: not enough lift</td></tr>")
+        }
+    }
+    h.push("</table></div><p class='note'>Fuel time and range assume ${fx(f.vehicle.fuel_kg, 0)} kg of fuel is burnt at a steady lift-to-drag ratio (the Breguet range equation, with the small lift saving from the curve of the Earth). They count the cruise only: no climb, no acceleration, no reserve. Where thrust to spare is negative the cruise could not happen, and the fuel figures are only what it would take.</p></section>")
+    h
+}
+
+/// Builds the page.
+pub fn report_page(r: ReportInput) -> str {
+    let name = esc(r.name)
+    let h = "<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width, initial-scale=1'><title>${name}: radar, air and fuel test</title><style>"
+    h.push(PAGE_STYLE)
+    h.push("</style></head><body class='viz-root'><main>")
+    h.push("<h1>${name}: radar, air and fuel test</h1>")
+    h.push("<p class='lede'>Computed by simlab, a simplified simulation. Read every figure as a rough estimate, not a measurement: the last section says what the model leaves out.</p>")
+
+    h.push("<div class='tiles'>")
+    h.push(tile("Radar reflection, nose-on", fig3(r.radar.sector(0.0)), "m&#178;"))
+    h.push(tile("Radar reflection, side-on", fig3(r.radar.sector(90.0)), "m&#178;"))
+    if r.flight is .Some(f) {
+        h.push(tile("Drag in cruise", fx(f.cruise.loads.drag / 1000.0, 1), "kN"))
+        h.push(tile("Lift divided by drag", fx(f.cruise.loads.lift_to_drag(), 2), ""))
+        h.push(tile("Fuel burn in cruise", fx(f.cruise.fuel_flow, 2), "kg/s"))
+        h.push(tile("Thrust to spare", fx(f.cruise.thrust_margin() / 1000.0, 1), "kN"))
+    }
+    h.push("</div>")
+
+    h.push("<section class='card'><h2>What was tested</h2><div class='row'><figure><figcaption>From above, nose to the right</figcaption>")
+    h.push(outline_svg(r.top, "The model seen from above"))
+    h.push("<figcaption style='margin-top:10px'>From the right-hand side</figcaption>")
+    h.push(outline_svg(r.side, "The model seen from the side"))
+    h.push("</figure><div class='scroll'><table><tr><th>Measure</th><th>Value</th></tr>")
+    h.push(row2("Length", "${fx(r.hi.x - r.lo.x, 2)} m"))
+    h.push(row2("Width", "${fx(r.hi.y - r.lo.y, 2)} m"))
+    h.push(row2("Height", "${fx(r.hi.z - r.lo.z, 2)} m"))
+    h.push(row2("Area seen from above", "${fx(r.surf.planform_area, 2)} m&#178;"))
+    h.push(row2("Area seen from the front", "${fx(r.surf.frontal_area, 2)} m&#178;"))
+    h.push(row2("Area open to the outside air", "${fx(r.surf.wetted_area, 1)} m&#178;"))
+    if r.surf.hidden_area > 0.005 * r.surf.wetted_area {
+        h.push(row2("Area inside ducts or between parts", "${fx(r.surf.hidden_area, 1)} m&#178;"))
+    }
+    h.push(row2("Flat facets in the model", "${r.facets}"))
+    h.push("</table></div></div></section>")
+
+    h.push(radar_section(r.radar))
+    if r.flight is .Some(f) {
+        h.push(flight_section(f, r.surf))
+        let shift = doppler_shift(f.cruise.speed, r.radar.view.freq_hz)
+        h.push("<section class='card'><h2>Speed as the radar sees it</h2><p>A target closing head-on at ${fx(f.cruise.speed, 0)} m/s shifts the ${fx(r.radar.view.freq_hz / 1.0e9, 2)} GHz echo up by ${fx(shift / 1000.0, 1)} kHz (the Doppler shift: twice the closing speed divided by the wavelength). At that speed it covers 100 km in ${fx(100000.0 / f.cruise.speed, 0)} seconds.</p></section>")
+    } else {
+        h.push("<section class='card'><h2>Air resistance, speed and fuel</h2><p>Not run. These tests need a closed solid whose facets face outward, or they were switched off.</p></section>")
+    }
+
+    h.push("<section class='card'><h2>How the numbers are made, and what they leave out</h2>")
+    h.push("<h3>Radar</h3><ul><li>The model is treated as bare metal, lit by a distant radar that also does the listening.</li><li>Direct reflections use physical optics: every facet the radar can see re-radiates, and the pieces are added with their phase.</li><li>Reflections between surfaces use ray tracing: ${r.radar.view.rays_across} rays across the model, each followed for up to ${r.radar.view.max_bounces} reflections.</li><li>Left out: bending of waves round edges and tips, waves that creep round curved surfaces, polarisation, and any coating or non-metal material. Nose-on and tail-on figures for a sharp, slender shape are the least reliable, because there edges and openings matter most. A long open duct needs many more reflections than the few followed here.</li><li>Curved surfaces are made of flat facets, which adds false glints at short wavelengths. The method only makes sense when the model&#39;s features are several wavelengths across (the wavelength here is ${fx(r.radar.view.wavelength() * 100.0, 1)} cm).</li><li>The method reproduces the textbook answers for a flat plate, a sphere, and two- and three-sided corner reflectors to within 1 dB. It has not been checked against measurements of a real aircraft.</li></ul>")
+    h.push("<h3>Air resistance</h3><ul><li>Each facet gets a pressure from its angle to the flow alone: oblique-shock pressure at shallow angles, Newtonian pressure at steep ones, expansion on surfaces facing away. Skin friction is a turbulent flat-plate value.</li><li>Surfaces deep inside a duct, or pressed against another part, are left out: what happens to the air in there belongs to the engine. A wall the oncoming air can reach in a straight line, such as one seen through an intake mouth, still counts as an outside surface.</li><li>Left out: shock waves striking other parts, separated flow and hot-gas chemistry. Pointed round noses read high.</li><li>Valid from about Mach 2 upward and best above Mach 3. Expect errors of tens of percent.</li></ul>")
+    h.push("<h3>Fuel</h3><ul><li>Thrust and fuel burn follow from the specific impulse, intake area and fuel-to-air ratio you give. They are inputs, not predictions: nothing here models the engine.</li></ul></section>")
+    h.push("<div id='tip' hidden></div><script>")
+    h.push(PAGE_SCRIPT)
+    h.push("</script></main></body></html>")
+    h
+}

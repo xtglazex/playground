@@ -1,0 +1,198 @@
+/// Triangle meshes: the only shape description the simulation understands.
+/// Lengths are metres. The body axes are: +x out of the nose, +y out of the left side, +z up.
+namespace simlab
+
+/// One flat triangular facet.
+@derive(Copy)
+pub struct Tri {
+    pub a: math.DVec3
+    pub b: math.DVec3
+    pub c: math.DVec3
+}
+
+/// The facet's area vector: its length is the area, its direction the right-hand normal.
+pub fn Tri.area_vector(t: Tri) -> math.DVec3 { t.b.sub(t.a).cross(t.c.sub(t.a)).scale(0.5) }
+
+pub fn Tri.area(t: Tri) -> f64 { t.area_vector().length() }
+
+/// The unit normal, or zero for a facet with no area.
+pub fn Tri.normal(t: Tri) -> math.DVec3 { t.area_vector().normalize_or_zero() }
+
+pub fn Tri.centroid(t: Tri) -> math.DVec3 { t.a.add(t.b).add(t.c).scale(1.0 / 3.0) }
+
+/// A named set of facets.
+pub struct Mesh {
+    pub name: str
+    pub tris: Vec<Tri>
+}
+
+/// The corners of the box that holds the mesh: `(low, high)`.
+pub fn Mesh.bounds(m: Mesh) -> (math.DVec3, math.DVec3) {
+    let lo = math.DVec3.splat(std.f64.INFINITY)
+    let hi = math.DVec3.splat(std.f64.NEG_INFINITY)
+    for t in m.tris {
+        lo = lo.min(t.a).min(t.b).min(t.c)
+        hi = hi.max(t.a).max(t.b).max(t.c)
+    }
+    (lo, hi)
+}
+
+/// A sphere that holds the mesh: `(centre, radius)`.
+pub fn Mesh.bounding_sphere(m: Mesh) -> (math.DVec3, f64) {
+    let b = m.bounds()
+    let c = b.0.add(b.1).scale(0.5)
+    let r2 = 0.0
+    for t in m.tris {
+        r2 = std.f64.max(r2, std.f64.max(t.a.distance_sq(c), std.f64.max(t.b.distance_sq(c), t.c.distance_sq(c))))
+    }
+    (c, std.f64.sqrt(r2))
+}
+
+/// The enclosed volume, for a closed mesh with outward normals. An open sheet, or one whose
+/// facets face inward, gives zero or less.
+pub fn Mesh.volume(m: Mesh) -> f64 {
+    let v = 0.0
+    for t in m.tris { v += t.a.dot(t.b.cross(t.c)) / 6.0 }
+    v
+}
+
+/// Whether the facets close up into a solid that faces outward: the area vectors cancel and the
+/// volume is positive. The air-load tests need this; an open sheet such as a plate fails it.
+pub fn Mesh.is_solid(m: Mesh) -> bool {
+    let sum = math.DVec3.ZERO
+    let total = 0.0
+    for t in m.tris {
+        sum = sum.add(t.area_vector())
+        total += t.area()
+    }
+    total > 0.0 && sum.length() < 1.0e-6 * total && m.volume() > 0.0
+}
+
+priv fn quad(mut tris: Vec<Tri>, p0: math.DVec3, p1: math.DVec3, p2: math.DVec3, p3: math.DVec3) {
+    tris.push(Tri { a: p0, b: p1, c: p2 })
+    tris.push(Tri { a: p0, b: p2, c: p3 })
+}
+
+priv fn v3(x: f64, y: f64, z: f64) -> math.DVec3 { math.DVec3 { x, y, z } }
+
+/// A thin flat plate, `w` wide (y) and `h` tall (z), facing the nose direction.
+pub fn shape_plate(w: f64, h: f64) -> Mesh {
+    let tris: Vec<Tri> = []
+    let y = w / 2.0
+    let z = h / 2.0
+    quad(mut tris, v3(0.0, -y, -z), v3(0.0, y, -z), v3(0.0, y, z), v3(0.0, -y, z))
+    Mesh { name: "plate", tris }
+}
+
+/// A closed box centred on the origin.
+pub fn shape_box(lx: f64, ly: f64, lz: f64) -> Mesh {
+    let tris: Vec<Tri> = []
+    let x = lx / 2.0
+    let y = ly / 2.0
+    let z = lz / 2.0
+    quad(mut tris, v3(x, -y, -z), v3(x, y, -z), v3(x, y, z), v3(x, -y, z))
+    quad(mut tris, v3(-x, -y, -z), v3(-x, -y, z), v3(-x, y, z), v3(-x, y, -z))
+    quad(mut tris, v3(-x, y, -z), v3(-x, y, z), v3(x, y, z), v3(x, y, -z))
+    quad(mut tris, v3(-x, -y, -z), v3(x, -y, -z), v3(x, -y, z), v3(-x, -y, z))
+    quad(mut tris, v3(-x, -y, z), v3(x, -y, z), v3(x, y, z), v3(-x, y, z))
+    quad(mut tris, v3(-x, -y, -z), v3(-x, y, -z), v3(x, y, -z), v3(x, -y, -z))
+    Mesh { name: "box", tris }
+}
+
+/// A closed sphere of radius `r`, split into `rings` bands from pole to pole and `segs` around.
+pub fn shape_sphere(r: f64, rings: u64, segs: u64) -> Mesh {
+    let tris: Vec<Tri> = []
+    for i in 0..rings {
+        let t0 = std.f64.PI * i.to_f64() / rings.to_f64()
+        let t1 = std.f64.PI * (i + 1).to_f64() / rings.to_f64()
+        for j in 0..segs {
+            let p0 = std.f64.TAU * j.to_f64() / segs.to_f64()
+            let p1 = std.f64.TAU * (j + 1).to_f64() / segs.to_f64()
+            let a = on_sphere(r, t0, p0)
+            let b = on_sphere(r, t1, p0)
+            let c = on_sphere(r, t1, p1)
+            let d = on_sphere(r, t0, p1)
+            if i > 0 { tris.push(Tri { a, b, c: d }) }
+            if i + 1 < rings { tris.push(Tri { a: b, b: c, c: d }) }
+        }
+    }
+    Mesh { name: "sphere", tris }
+}
+
+priv fn on_sphere(r: f64, theta: f64, phi: f64) -> math.DVec3 {
+    let st = std.f64.sin(theta)
+    v3(r * std.f64.cos(theta), r * st * std.f64.cos(phi), r * st * std.f64.sin(phi))
+}
+
+/// A closed cone with its tip toward the nose direction: base radius `r`, length `len`.
+pub fn shape_cone(r: f64, len: f64, segs: u64) -> Mesh {
+    let tris: Vec<Tri> = []
+    let tip = v3(len / 2.0, 0.0, 0.0)
+    let mid = v3(-len / 2.0, 0.0, 0.0)
+    for j in 0..segs {
+        let p0 = std.f64.TAU * j.to_f64() / segs.to_f64()
+        let p1 = std.f64.TAU * (j + 1).to_f64() / segs.to_f64()
+        let a = v3(-len / 2.0, r * std.f64.cos(p0), r * std.f64.sin(p0))
+        let b = v3(-len / 2.0, r * std.f64.cos(p1), r * std.f64.sin(p1))
+        tris.push(Tri { a: tip, b: a, c: b })
+        tris.push(Tri { a: mid, b, c: a })
+    }
+    Mesh { name: "cone", tris }
+}
+
+/// A closed cylinder along the nose axis: radius `r`, length `len`.
+pub fn shape_cylinder(r: f64, len: f64, segs: u64) -> Mesh {
+    let tris: Vec<Tri> = []
+    let x = len / 2.0
+    for j in 0..segs {
+        let p0 = std.f64.TAU * j.to_f64() / segs.to_f64()
+        let p1 = std.f64.TAU * (j + 1).to_f64() / segs.to_f64()
+        let y0 = r * std.f64.cos(p0)
+        let z0 = r * std.f64.sin(p0)
+        let y1 = r * std.f64.cos(p1)
+        let z1 = r * std.f64.sin(p1)
+        quad(mut tris, v3(-x, y0, z0), v3(-x, y1, z1), v3(x, y1, z1), v3(x, y0, z0))
+        tris.push(Tri { a: v3(x, 0.0, 0.0), b: v3(x, y0, z0), c: v3(x, y1, z1) })
+        tris.push(Tri { a: v3(-x, 0.0, 0.0), b: v3(-x, y1, z1), c: v3(-x, y0, z0) })
+    }
+    Mesh { name: "cylinder", tris }
+}
+
+/// Two thin plates meeting at a right angle, open toward the nose direction.
+/// The fold is `a` long (z) and each plate is `b` deep.
+pub fn shape_dihedral(a: f64, b: f64) -> Mesh {
+    let tris: Vec<Tri> = []
+    let h = a / 2.0
+    let s = b / std.f64.sqrt(2.0)
+    quad(mut tris, v3(0.0, 0.0, -h), v3(s, s, -h), v3(s, s, h), v3(0.0, 0.0, h))
+    quad(mut tris, v3(0.0, 0.0, -h), v3(0.0, 0.0, h), v3(s, -s, h), v3(s, -s, -h))
+    Mesh { name: "dihedral", tris }
+}
+
+/// Three thin right triangles meeting at one corner, like the inside corner of a box,
+/// open toward the nose direction. `a` is the length of each fold.
+pub fn shape_trihedral(a: f64) -> Mesh {
+    let tris: Vec<Tri> = []
+    let o = v3(0.0, 0.0, 0.0)
+    let e0 = trihedral_edge(a, 0.0)
+    let e1 = trihedral_edge(a, std.f64.TAU / 3.0)
+    let e2 = trihedral_edge(a, 2.0 * std.f64.TAU / 3.0)
+    tris.push(Tri { a: o, b: e0, c: e1 })
+    tris.push(Tri { a: o, b: e1, c: e2 })
+    tris.push(Tri { a: o, b: e2, c: e0 })
+    Mesh { name: "trihedral", tris }
+}
+
+priv fn trihedral_edge(a: f64, phi: f64) -> math.DVec3 {
+    let k = std.f64.sqrt(2.0 / 3.0)
+    v3(a / std.f64.sqrt(3.0), a * k * std.f64.cos(phi), a * k * std.f64.sin(phi))
+}
+
+/// The unit vector from the model toward the radar.
+/// Azimuth 0 is nose-on and 90 is the left side; elevation is positive above. Degrees.
+pub fn look_direction(az_deg: f64, el_deg: f64) -> math.DVec3 {
+    let az = az_deg * std.f64.PI / 180.0
+    let el = el_deg * std.f64.PI / 180.0
+    let ce = std.f64.cos(el)
+    v3(ce * std.f64.cos(az), ce * std.f64.sin(az), std.f64.sin(el))
+}

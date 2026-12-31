@@ -1,0 +1,46 @@
+namespace simlab
+
+priv fn near_frac(got: f64, want: f64, frac: f64) -> bool { std.f64.abs(got - want) <= frac * std.f64.abs(want) }
+
+test "the Earth's curve carries a little of the weight at Mach 6" {
+    let need = lift_needed(1000.0, 1798.0, 27000.0)
+    assert near_frac(need, 1000.0 * (9.80665 * 0.99156 - 1798.0 * 1798.0 / 6383766.0), 1.0e-3)
+    assert need < 1000.0 * G0
+}
+
+test "a slab trims where its lift equals the lift needed" {
+    let s = Scene.build(shape_box(6.0, 3.0, 0.05))
+    let stack: Vec<u64> = []
+    let surf = Surface.measure(s, 300, mut stack)
+    let v = Vehicle { mass_kg: 2000.0, fuel_kg: 500.0, isp_s: 1000.0, capture_area: 0.2 }
+    let c = cruise_point(s, surf, v, 6.0, 27000.0, mut stack)
+    assert c.holds_height
+    assert near_frac(c.loads.lift, lift_needed(2000.0, c.speed, 27000.0), 0.01)
+    assert c.alpha_deg > 0.5 && c.alpha_deg < 10.0
+    assert near_frac(c.fuel_flow, c.loads.drag / (G0 * 1000.0), 1.0e-9)
+    assert near_frac(c.thrust_available, air_at(27000.0).density * c.speed * 0.2 * 0.0676 * G0 * 1000.0, 1.0e-9)
+    assert c.range > 0.0 && near_frac(c.range, c.endurance * c.speed, 1.0e-9)
+}
+
+test "too heavy a load is reported, not hidden" {
+    let s = Scene.build(shape_box(1.0, 1.0, 1.0))
+    let stack: Vec<u64> = []
+    let surf = Surface.measure(s, 100, mut stack)
+    let c = cruise_point(s, surf, Vehicle { mass_kg: 5.0e6 }, 6.0, 40000.0, mut stack)
+    assert !c.holds_height
+    assert c.endurance == 0.0
+}
+
+test "the range equation follows the fourth-root law" {
+    let r = RadarSet {}
+    let one = r.range_for(1.0, 3.0e9)
+    assert near_frac(r.range_for(16.0, 3.0e9), 2.0 * one, 1.0e-9)
+    assert near_frac(r.range_for(0.0001, 3.0e9), 0.1 * one, 1.0e-9)
+    let noise = 1.380649e-23 * 290.0 * 1.0e6 * 1.9952623
+    let want = std.f64.pow(1.0e5 * 3162.2777 * 3162.2777 * 0.0999308 * 0.0999308 / (1984.4017 * noise * 3.9810717 * 19.952623), 0.25)
+    assert near_frac(one, want, 1.0e-4)
+}
+
+test "Doppler shift is two speeds per wavelength" {
+    assert near_frac(doppler_shift(1798.0, 3.0e9), 2.0 * 1798.0 / 0.0999308, 1.0e-5)
+}
